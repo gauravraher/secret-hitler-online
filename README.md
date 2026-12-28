@@ -1,2 +1,43 @@
-# secret-hitler-online
-Modern, easy-to-play online version of the Secret Hitler board game
+# Closed Session
+
+A modern, phone-first way to play the board game Secret Hitler online with 5 to 10 friends.
+No accounts: create a room, share the link, play.
+
+## Layout
+
+| Folder | What lives there |
+| --- | --- |
+| `src/engine/` | Game rules. Pure functions, no dependencies, no I/O. |
+| `server/` | Node server: rooms, live updates over WebSocket, reconnecting. |
+| `web/` | The site (Preact, built with Vite). |
+| `test/` | Tests that cross folders, including full games over real sockets. |
+
+Node runs the TypeScript directly, so relative imports carry the `.ts` extension and
+only erasable syntax is allowed (no `enum`, no parameter properties).
+
+## Run it
+
+```sh
+npm install
+npm run build && npm start    # http://localhost:3000
+npm test && npm run typecheck
+```
+
+While working on screens, run `npm run dev` and `npm run dev:web` side by side.
+
+## Credit and licence
+
+This is an unofficial adaptation of [Secret Hitler](https://www.secrethitler.com), a game
+created by Goat, Wolf, & Cabbage LLC and licensed under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). It is not affiliated
+with or endorsed by them. Changes: adapted for online play, with original artwork and wording.
+This project is non-commercial and shared under the same licence; see `LICENSE`.
+
+## Put it online
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/gauravraher/secret-hitler-online)
+
+`render.yaml` describes the site for [Render](https://render.com). Any host that runs Node 22
+and allows WebSockets also works: build with `npm ci --include=dev && npm run build`, run
+`npm start`, and set `PORT`. Run a single copy, because rooms live in memory. A restart ends
+the games in progress.

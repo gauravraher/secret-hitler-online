@@ -1,0 +1,204 @@
+// Keeps one live connection to the server and takes the seat back after a drop.
+import type { ClientMessage, OpenSeat, RoomState, ServerMessage } from '../../src/protocol.ts';
+
+export interface SavedSeat {
+  code: string;
+  token: string;
+}
+
+export interface ConnectionState {
+  status: 'connecting' | 'online' | 'offline';
+  room: RoomState | null;
+  /** Something to tell the player. The id changes each time, even for the same text. */
+  notice: { id: number; text: string } | null;
+  /** A started game whose absent players may include this person. */
+  openSeats: { code: string; seats: OpenSeat[]; asked: boolean } | null;
+  /** This seat was opened in another tab or on another device. */
+  movedAway: boolean;
+}
+
+const SEAT_KEY = 'seat';
+const PING_MS = 20_000;
+const PONG_TIMEOUT_MS = 8_000;
+const MAX_RETRY_MS = 8_000;
+
+/** Storage can be missing or refused, for example in private browsing. */
+export const store = {
+  get<T>(key: string): T | null {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? 'null') as T | null;
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: unknown): void {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Rejoining after a reload will not work, but play goes on.
+    }
+  },
+};
+
+export class GameConnection {
+  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, movedAway: false };
+  #seat: SavedSeat | null = store.get<SavedSeat>(SEAT_KEY);
+  #socket: WebSocket | null = null;
+  #queued: ClientMessage | null = null;
+  #retries = 0;
+  #retryTimer = 0;
+  #pongTimer = 0;
+  #notices = 0;
+  readonly #listener: (state: ConnectionState) => void;
+  readonly #url: string;
+
+  /** Pass the room code from the address, so an invite wins over a seat in another room. */
+  constructor(
+    url: string,
+    invitedTo: string | null,
+    listener: (state: ConnectionState) => void,
+  ) {
+    if (invitedTo && this.#seat?.code !== invitedTo) this.#seat = null;
+    this.#url = url;
+    this.#listener = listener;
+    this.#open();
+    setInterval(() => this.#ping(), PING_MS);
+    // A phone freezes timers while locked, so check as soon as the player looks again.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.#checkNow();
+    });
+    window.addEventListener('online', () => this.#checkNow());
+  }
+
+  get seat(): SavedSeat | null {
+    return this.#seat;
+  }
+
+  send(message: ClientMessage): void {
+    if (this.#socket?.readyState === WebSocket.OPEN) {
+      this.#socket.send(JSON.stringify(message));
+    } else if (message.type === 'create' || message.type === 'join') {
+      this.#queued = message;
+      this.#checkNow();
+    } else {
+      this.#notify('You are offline. Reconnecting now.');
+    }
+  }
+
+  closeOpenSeats(): void {
+    if (this.state.openSeats?.asked) this.send({ type: 'cancelAsk' });
+    this.#set({ openSeats: null });
+  }
+
+  clearNotice(): void {
+    this.#set({ notice: null });
+  }
+
+  /** Try again now instead of waiting for the next retry. */
+  retry(): void {
+    this.#checkNow();
+  }
+
+  /** Use the seat here again after it was opened somewhere else. */
+  takeBack(): void {
+    this.#seat = store.get<SavedSeat>(SEAT_KEY);
+    this.#set({ movedAway: false });
+    this.#open();
+  }
+
+  #set(change: Partial<ConnectionState>): void {
+    this.state = { ...this.state, ...change };
+    this.#listener(this.state);
+  }
+
+  #notify(text: string): void {
+    this.#set({ notice: { id: ++this.#notices, text } });
+  }
+
+  #saveSeat(seat: SavedSeat | null): void {
+    this.#seat = seat;
+    store.set(SEAT_KEY, seat);
+  }
+
+  #open(): void {
+    clearTimeout(this.#retryTimer);
+    clearTimeout(this.#pongTimer);
+    const old = this.#socket;
+    this.#socket = null;
+    old?.close();
+
+    const socket = new WebSocket(this.#url);
+    this.#socket = socket;
+    socket.onopen = () => {
+      this.#retries = 0;
+      if (this.#seat) socket.send(JSON.stringify({ type: 'resume', ...this.#seat }));
+      if (this.#queued && !this.#seat) socket.send(JSON.stringify(this.#queued));
+      this.#queued = null;
+      this.#set({ status: 'online' });
+    };
+    socket.onmessage = (event) => {
+      if (this.#socket === socket) this.#receive(JSON.parse(event.data as string));
+    };
+    socket.onclose = () => {
+      if (this.#socket !== socket || this.state.movedAway) return;
+      clearTimeout(this.#pongTimer);
+      this.#set({ status: 'offline' });
+      const wait = Math.min(MAX_RETRY_MS, 500 * 2 ** this.#retries++);
+      this.#retryTimer = window.setTimeout(() => this.#open(), wait * (0.7 + Math.random() * 0.6));
+    };
+  }
+
+  #receive(message: ServerMessage): void {
+    switch (message.type) {
+      case 'joined':
+        this.#saveSeat({ code: message.code, token: message.token });
+        break;
+      case 'openSeats':
+        this.#set({ openSeats: { code: message.code, seats: message.seats, asked: false } });
+        break;
+      case 'seatAsked':
+        if (this.state.openSeats) {
+          this.#set({ openSeats: { ...this.state.openSeats, asked: true } });
+        }
+        break;
+      case 'state':
+        this.#set({ room: message.room, openSeats: null });
+        break;
+      case 'removed':
+        if (message.reason === 'replaced') {
+          this.#set({ movedAway: true, room: null });
+          break;
+        }
+        this.#saveSeat(null);
+        this.#set({ room: null });
+        if (message.reason === 'kicked') this.#notify('The host removed you from the room.');
+        break;
+      case 'error':
+        if (message.code === 'sessionExpired') {
+          this.#saveSeat(null);
+          this.#set({ room: null });
+        }
+        if (message.code === 'seatRefused') this.#set({ openSeats: null });
+        // The newer screen is already on its way, so there is nothing to explain.
+        if (message.code !== 'stale') this.#notify(message.message);
+        break;
+      case 'pong':
+        clearTimeout(this.#pongTimer);
+        break;
+    }
+  }
+
+  #checkNow(): void {
+    if (this.state.movedAway) return;
+    if (this.#socket?.readyState === WebSocket.OPEN) this.#ping();
+    else if (this.#socket?.readyState !== WebSocket.CONNECTING) this.#open();
+  }
+
+  #ping(): void {
+    if (this.#socket?.readyState !== WebSocket.OPEN) return;
+    this.#socket.send('{"type":"ping"}');
+    clearTimeout(this.#pongTimer);
+    this.#pongTimer = window.setTimeout(() => this.#open(), PONG_TIMEOUT_MS);
+  }
+}

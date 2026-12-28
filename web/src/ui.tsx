@@ -1,0 +1,104 @@
+// Small pieces shared by every screen.
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef } from 'preact/hooks';
+import type { Party, Role } from '../../src/engine/index.ts';
+import type { RoomMember, RoomState } from '../../src/protocol.ts';
+import { ROLE_NAME } from './text.ts';
+
+export type IconName =
+  | 'lib'
+  | 'fas'
+  | 'key'
+  | 'investigate'
+  | 'special'
+  | 'execute'
+  | 'peek'
+  | 'win'
+  | 'none';
+
+export function Icon({ name, size, label }: { name: IconName; size?: number; label?: string }) {
+  return (
+    <svg
+      viewBox={['lib', 'fas', 'key'].includes(name) ? '0 0 80 80' : '0 0 24 24'}
+      width={size}
+      height={size}
+      role={label ? 'img' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
+      <use href={`#cs-${name}`} />
+    </svg>
+  );
+}
+
+export function Face({ face, size }: { face: number; size?: number }) {
+  return (
+    <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
+      <use href={`#cs-p${face}`} />
+    </svg>
+  );
+}
+
+/** Players keep their portrait in the result even after they leave the room. */
+export function faceOf(room: RoomState, playerId: string): number {
+  const member = room.members.find((m) => m.id === playerId);
+  if (member) return member.face;
+  const seat = room.game?.players.findIndex((p) => p.id === playerId) ?? 0;
+  const taken = new Set(room.members.map((m) => m.face));
+  const free = Array.from({ length: 10 }, (_, i) => i).filter((i) => !taken.has(i));
+  return free[seat % free.length] ?? 0;
+}
+
+export function memberOf(room: RoomState, playerId: string): RoomMember | undefined {
+  return room.members.find((m) => m.id === playerId);
+}
+
+export const partyClass = (party: Party) => (party === 'liberal' ? 'L' : 'F');
+export const partyIcon = (party: Party): IconName => (party === 'liberal' ? 'lib' : 'fas');
+export const roleParty = (role: Role): Party => (role === 'liberal' ? 'liberal' : 'fascist');
+
+export function RoleCard({ role, small }: { role: Role; small?: boolean }) {
+  const party = roleParty(role);
+  return (
+    <div class={`card role-card ${partyClass(party)}${small ? ' small' : ''}`}>
+      <span class="card-title">{ROLE_NAME[role]}</span>
+      <Icon name={role === 'hitler' ? 'key' : partyIcon(party)} />
+      <span class="card-note">{party === 'liberal' ? 'Liberal party' : 'Fascist party'}</span>
+    </div>
+  );
+}
+
+/** A native dialog, so focus, Escape and the Android back gesture all work. */
+export function Sheet(props: { title: string; onClose: () => void; children: ComponentChildren }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      class="sheet"
+      aria-labelledby="sheet-title"
+      onClose={props.onClose}
+      onClick={(event) => {
+        // The dialog itself is the target for its padding too, so test the position.
+        const box = event.currentTarget.getBoundingClientRect();
+        const { clientX: x, clientY: y } = event;
+        const inside = x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+        if (event.target === event.currentTarget && !inside) event.currentTarget.close();
+      }}
+    >
+      <div class="row spread sheet-head">
+        <h1 id="sheet-title" class="h2">
+          {props.title}
+        </h1>
+        <form method="dialog">
+          <button class="t" autofocus>
+            Close
+          </button>
+        </form>
+      </div>
+      {props.children}
+    </dialog>
+  );
+}
