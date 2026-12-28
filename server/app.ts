@@ -39,6 +39,9 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
+/** The pages people should find in a search. Rooms are private, so they are never listed. */
+const PUBLIC_PAGES = ['/', '/how-to-play', '/privacy'];
+
 const MAX_MESSAGE_BYTES = 4096;
 /** Only the first message may be this long, because it can carry a room backup. */
 const MAX_FIRST_MESSAGE_BYTES = 128 * 1024;
@@ -61,6 +64,10 @@ export interface AppOptions {
   trustProxy?: boolean;
   /** Keeps games alive across restarts. Must stay the same between runs. */
   backupSecret?: string;
+  /** The main address, such as https://example.com, for search engines. */
+  siteUrl?: string;
+  /** Send visitors who use any other address to the main one. */
+  redirectToSite?: boolean;
 }
 
 interface Guard {
@@ -79,7 +86,7 @@ export function createApp(options: AppOptions): { server: Server; close(): void 
   const failedJoins = new RateLimiter(perAddress.failedJoins);
   const open = new Map<string, number>();
   const server = createServer((req, res) => {
-    serve(distDir, req, res).catch((error: unknown) => {
+    serve(options, req, res).catch((error: unknown) => {
       console.error('Request failed:', error);
       if (!res.headersSent) res.writeHead(500);
       res.end();
@@ -290,7 +297,9 @@ function sameOrigin(req: IncomingMessage): boolean {
   }
 }
 
-async function serve(distDir: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function serve(options: AppOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const { distDir } = options;
+  const site = options.siteUrl ? new URL(options.siteUrl) : null;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { Allow: 'GET, HEAD' }).end();
     return;
@@ -306,13 +315,35 @@ async function serve(distDir: string, req: IncomingMessage, res: ServerResponse)
     res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
     return;
   }
+  if (site && options.redirectToSite && req.headers.host !== site.host) {
+    // Joining the parts as text keeps a path such as //evil.com on this site.
+    res.writeHead(301, { ...SECURITY_HEADERS, Location: site.origin + req.url }).end();
+    return;
+  }
+  if (path === '/robots.txt') {
+    const sitemap = site ? `Sitemap: ${site.origin}/sitemap.xml\n` : '';
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME['.txt'] });
+    res.end(`User-agent: *\nAllow: /\n${sitemap}`);
+    return;
+  }
+  if (path === '/sitemap.xml' && site) {
+    const urls = PUBLIC_PAGES.map((page) => `<url><loc>${site.origin}${page}</loc></url>`).join('');
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/xml' });
+    res.end(
+      '<?xml version="1.0" encoding="UTF-8"?>' +
+        `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls}</urlset>`,
+    );
+    return;
+  }
 
-  let file = normalize(join(distDir, path));
+  const isPage = !extname(path);
+  const isPublic = PUBLIC_PAGES.includes(path);
+  let file = normalize(join(distDir, isPublic && path !== '/' ? `${path}.html` : path));
   const inside = file.startsWith(normalize(distDir) + sep);
   let found = inside && !path.includes('\0') ? await stat(file).catch(() => null) : null;
   if (!found?.isFile()) {
     // Room links such as /room/BCDFG are screens of the same page.
-    if (extname(path)) {
+    if (!isPage) {
       res.writeHead(404, SECURITY_HEADERS).end();
       return;
     }
@@ -327,6 +358,8 @@ async function serve(distDir: string, req: IncomingMessage, res: ServerResponse)
     ...SECURITY_HEADERS,
     'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
     'Content-Length': found.size,
+    ...(isPublic && site ? { Link: `<${site.origin}${path}>; rel="canonical"` } : {}),
+    ...(isPage && !isPublic ? { 'X-Robots-Tag': 'noindex' } : {}),
     // Vite puts a content hash in the names under /assets.
     'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
   });

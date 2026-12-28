@@ -5,7 +5,7 @@ import type { RoomState } from '../../src/protocol.ts';
 import type { GameConnection } from './connection.ts';
 import { InviteButtons } from './lobby.tsx';
 import { nameOf, PARTY_NAME, POWER_HELP, POWER_NAME, roleGoal, roundsOf } from './text.ts';
-import { Face, faceOf, Icon, partyClass, RoleCard, Sheet } from './ui.tsx';
+import { Face, faceOf, GuideLink, Icon, partyClass, RoleCard, Sheet } from './ui.tsx';
 
 export function RoleDetails({ room, game, small }: { room: RoomState; game: GameView; small?: boolean }) {
   const role = game.players.find((p) => p.id === game.viewerId)?.role;
@@ -122,7 +122,7 @@ export function HistorySheet({ game, onClose }: { game: GameView; onClose: () =>
   );
 }
 
-export function RulesSheet({ game, onClose }: { game?: GameView | null; onClose: () => void }) {
+export function RulesSheet({ game, onClose }: { game: GameView; onClose: () => void }) {
   return (
     <Sheet title="How to play" onClose={onClose}>
       <div class="stack rules">
@@ -174,29 +174,20 @@ export function RulesSheet({ game, onClose }: { game?: GameView | null; onClose:
         <div>
           <h2 class="h3">Powers</h2>
           <p class="m">
-            {game
-              ? 'In this game, passing these Fascist policies gives the President a power.'
-              : 'Some Fascist policies give the President a power. Which ones depends on how many play.'}
+            In this game, passing these Fascist policies gives the President a power.
           </p>
           <dl class="powers">
-            {game
-              ? game.board.powers.map(
-                  (power, i) =>
-                    power && (
-                      <div key={i}>
-                        <dt>
-                          {i + 1}. {POWER_NAME[power]}
-                        </dt>
-                        <dd>{POWER_HELP[power]}</dd>
-                      </div>
-                    ),
-                )
-              : (Object.keys(POWER_NAME) as (keyof typeof POWER_NAME)[]).map((power) => (
-                  <div key={power}>
-                    <dt>{POWER_NAME[power]}</dt>
+            {game.board.powers.map(
+              (power, i) =>
+                power && (
+                  <div key={i}>
+                    <dt>
+                      {i + 1}. {POWER_NAME[power]}
+                    </dt>
                     <dd>{POWER_HELP[power]}</dd>
                   </div>
-                ))}
+                ),
+            )}
           </dl>
         </div>
         <div>
@@ -207,6 +198,7 @@ export function RulesSheet({ game, onClose }: { game?: GameView | null; onClose:
             <li>You may lie about anything you saw. Executed players must stay silent.</li>
           </ul>
         </div>
+        <GuideLink>Read the full guide</GuideLink>
       </div>
     </Sheet>
   );

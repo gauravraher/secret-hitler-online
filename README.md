@@ -43,3 +43,6 @@ and allows WebSockets also works: build with `npm ci --include=dev && npm run bu
 `npm start`, and set `PORT`. Run a single copy, because rooms live in memory. Set
 `BACKUP_SECRET` to a long random value and games survive a restart: each player's browser keeps an
 encrypted copy of the room that only the server can open. Without it, a restart ends them.
+
+Once the site has its own address, set `SITE_URL` to it, such as `https://example.com`. Search
+engines are then told to use it, and visitors to any other address are sent there.

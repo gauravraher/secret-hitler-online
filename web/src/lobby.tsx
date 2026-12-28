@@ -13,7 +13,7 @@ import { store } from './connection.ts';
 import type { ConnectionState, GameConnection } from './connection.ts';
 import hero from './hero.svg?raw';
 import { SEATS } from './text.ts';
-import { Face } from './ui.tsx';
+import { Face, GuideLink } from './ui.tsx';
 
 interface Profile {
   name: string;
@@ -34,7 +34,7 @@ export function useProfile(): [Profile, (change: Partial<Profile>) => void] {
   ];
 }
 
-export function Home(props: { onCreate: () => void; onJoin: () => void; onRules: () => void }) {
+export function Home(props: { onCreate: () => void; onJoin: () => void }) {
   return (
     <main class="home">
       <div class="hero" dangerouslySetInnerHTML={{ __html: hero }} />
@@ -51,16 +51,16 @@ export function Home(props: { onCreate: () => void; onJoin: () => void; onRules:
           Join with a code
         </button>
         <div class="row spread">
-          <button class="t flush" onClick={props.onRules}>
+          <a class="guide-link" href="/how-to-play">
             How to play
-          </button>
+          </a>
           <span class="m small-text">Free, no account</span>
         </div>
         <p class="m credit">
           An unofficial adaptation of{' '}
           <a href="https://www.secrethitler.com">Secret Hitler</a> by Goat, Wolf, &amp; Cabbage, used
           under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>.
-          Changed for online play, with new art and wording.
+          Changed for online play, with new art and wording. <a href="/privacy">Privacy</a>
         </p>
       </div>
     </main>
@@ -289,6 +289,7 @@ export function Lobby({ room, connection }: { room: RoomState; connection: GameC
             </li>
           ))}
         </ul>
+        <GuideLink>New to the game? Read the easy guide</GuideLink>
         <div class="end">
           {me?.isHost ? (
             <>
