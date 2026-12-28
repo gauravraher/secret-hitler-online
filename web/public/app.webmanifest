@@ -1,9 +1,0 @@
-{
-  "name": "Closed Session",
-  "short_name": "Closed Session",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#1B1526",
-  "theme_color": "#120D1B",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
-}

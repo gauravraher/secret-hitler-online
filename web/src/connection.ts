@@ -18,6 +18,7 @@ export interface ConnectionState {
 }
 
 const SEAT_KEY = 'seat';
+const BACKUP_KEY = 'backup';
 const PING_MS = 20_000;
 const PONG_TIMEOUT_MS = 8_000;
 const MAX_RETRY_MS = 8_000;
@@ -116,9 +117,16 @@ export class GameConnection {
     this.#set({ notice: { id: ++this.#notices, text } });
   }
 
+  /** The copy of this seat's room, if there is one. It must not be sent for another room. */
+  #backup(): { backup?: string } {
+    const saved = store.get<{ token: string; sealed: string }>(BACKUP_KEY);
+    return saved && saved.token === this.#seat?.token ? { backup: saved.sealed } : {};
+  }
+
   #saveSeat(seat: SavedSeat | null): void {
     this.#seat = seat;
     store.set(SEAT_KEY, seat);
+    if (!seat) store.set(BACKUP_KEY, null);
   }
 
   #open(): void {
@@ -132,7 +140,7 @@ export class GameConnection {
     this.#socket = socket;
     socket.onopen = () => {
       this.#retries = 0;
-      if (this.#seat) socket.send(JSON.stringify({ type: 'resume', ...this.#seat }));
+      if (this.#seat) socket.send(JSON.stringify({ type: 'resume', ...this.#seat, ...this.#backup() }));
       if (this.#queued && !this.#seat) socket.send(JSON.stringify(this.#queued));
       this.#queued = null;
       this.#set({ status: 'online' });
@@ -153,6 +161,12 @@ export class GameConnection {
     switch (message.type) {
       case 'joined':
         this.#saveSeat({ code: message.code, token: message.token });
+        break;
+      case 'backup':
+        store.set(BACKUP_KEY, { token: this.#seat?.token, sealed: message.sealed });
+        break;
+      case 'notice':
+        this.#notify(message.message);
         break;
       case 'openSeats':
         this.#set({ openSeats: { code: message.code, seats: message.seats, asked: false } });

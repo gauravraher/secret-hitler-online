@@ -257,15 +257,17 @@ export function Lobby({ room, connection }: { room: RoomState; connection: GameC
               <Face face={m.face} size={52} />
               <span class="seat-name">{m.name}</span>
               <small>
-                {!m.connected
-                  ? 'Away'
-                  : m.id === room.you
-                    ? m.isHost
-                      ? 'You, host'
-                      : 'You'
-                    : m.isHost
-                      ? 'Host'
-                      : 'Joined'}
+                {m.isBot
+                  ? 'Computer'
+                  : !m.connected
+                    ? 'Away'
+                    : m.id === room.you
+                      ? m.isHost
+                        ? 'You, host'
+                        : 'You'
+                      : m.isHost
+                        ? 'Host'
+                        : 'Joined'}
               </small>
               {me?.isHost && m.id !== me.id && (
                 <button
@@ -293,8 +295,13 @@ export function Lobby({ room, connection }: { room: RoomState; connection: GameC
               <p class="m">
                 {SEATS[count]
                   ? `With ${count} players: ${SEATS[count]}.`
-                  : 'Players appear here as they open your link.'}
+                  : 'Players appear here as they open your link. Computer players can fill empty seats.'}
               </p>
+              {count < MAX_PLAYERS && (
+                <button class="b q" onClick={() => connection.send({ type: 'addBot' })}>
+                  Add a computer player
+                </button>
+              )}
               <button class="b" disabled={missing > 0} onClick={() => connection.send({ type: 'start' })}>
                 {missing > 0 ? `Waiting for ${missing} more` : `Start with ${count} players`}
               </button>

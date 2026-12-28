@@ -3,8 +3,15 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { createApp } from '../server/app.ts';
+import type { AppOptions } from '../server/app.ts';
 import type { Action, GameView } from '../src/engine/index.ts';
 import type { ClientMessage, RoomState, ServerMessage } from '../src/protocol.ts';
+
+const OPTIONS: AppOptions = {
+  distDir: '/nonexistent',
+  limits: { botDelayMs: [1, 5] },
+  backupSecret: 'test secret',
+};
 
 let app: ReturnType<typeof createApp>;
 let base: string;
@@ -82,12 +89,21 @@ async function lobby(count: number): Promise<{ code: string; players: Client[] }
   return { code, players };
 }
 
-beforeEach(async () => {
-  app = createApp({ distDir: '/nonexistent' });
+async function startServer(options: AppOptions = OPTIONS): Promise<void> {
+  app = createApp(options);
   app.server.listen(0);
   await once(app.server, 'listening');
   base = `ws://localhost:${(app.server.address() as AddressInfo).port}/ws`;
-});
+}
+
+/** Stop the server, losing everything in its memory, and start another. */
+async function restart(options: AppOptions = OPTIONS): Promise<void> {
+  for (const c of clients) c.ws.terminate();
+  app.close();
+  await startServer(options);
+}
+
+beforeEach(() => startServer());
 
 afterEach(() => {
   for (const c of clients) c.ws.terminate();
@@ -313,3 +329,182 @@ test.each([5, 6, 7, 8, 9, 10])(
   },
   60_000,
 );
+
+async function withBots(bots: number): Promise<{ code: string; host: Client }> {
+  const { code, players } = await lobby(1);
+  const host = players[0]!;
+  for (let i = 0; i < bots; i++) host.send({ type: 'addBot' });
+  await host.roomWhere((r) => r.members.length === bots + 1);
+  return { code, host };
+}
+
+test.each([4, 9])('one person can play a whole game with %i computer players', async (bots) => {
+  const { host } = await withBots(bots);
+  expect(new Set(host.room!.members.map((m) => m.name)).size).toBe(bots + 1);
+  expect(new Set(host.room!.members.map((m) => m.face)).size).toBe(bots + 1);
+  host.send({ type: 'start' });
+  const deadline = Date.now() + 25_000;
+  let sentFor = -1;
+  while (host.room?.game?.phase !== 'gameOver' && Date.now() < deadline) {
+    const game = host.room?.game;
+    const move = game && game.step !== sentFor ? anyMove(game) : null;
+    if (move && game) {
+      sentFor = game.step;
+      host.send({ type: 'action', step: game.step, action: move });
+      // Stay below the message limit, which adding the computer players has partly used up.
+      await new Promise((resolve) => setTimeout(resolve, 210));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(host.messages.filter((m) => m.type === 'error')).toEqual([]);
+  expect(host.room?.game?.phase).toBe('gameOver');
+  host.send({ type: 'backToLobby' });
+  await host.roomWhere((r) => r.game === null && r.members.length === bots + 1);
+}, 30_000);
+
+test('computer players wait while nobody is connected, then carry on', async () => {
+  const { code, host } = await withBots(5);
+  const { token } = await host.joined();
+  host.send({ type: 'start' });
+  await host.roomWhere((r) => r.game !== null);
+  host.ws.terminate();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const back = await connect();
+  back.send({ type: 'resume', code, token });
+  const { game } = await back.roomWhere((r) => r.game !== null);
+  if (!game!.waitingOn.includes(back.room!.you)) {
+    await back.until(() => (back.room!.game!.step > game!.step ? true : undefined));
+  }
+});
+
+test('only the host adds computer players, and a person takes a seat from one', async () => {
+  const { code, host } = await withBots(8);
+  const guest = await connect();
+  guest.send({ type: 'join', code, name: 'Guest' });
+  await guest.joined();
+  guest.send({ type: 'addBot' });
+  await guest.error('notHost');
+  host.send({ type: 'addBot' });
+  await host.error('roomFull');
+  const second = await connect();
+  second.send({ type: 'join', code, name: 'Second' });
+  const room = await second.roomWhere((r) => r.members.length === 10);
+  expect(room.members.filter((m) => m.isBot).length).toBe(7);
+  // The room does not live on, or get a computer host, once the people have gone.
+  host.send({ type: 'leave' });
+  const after = await second.roomWhere((r) => r.members.length === 9);
+  expect(after.members.find((m) => m.isHost)!.isBot).toBe(false);
+});
+
+function lastBackup(client: Client): string {
+  const found = client.messages.findLast((m) => m.type === 'backup');
+  if (found?.type !== 'backup') throw new Error('No backup was sent');
+  return found.sealed;
+}
+
+test('a game carries on after the server restarts', async () => {
+  const { code, players } = await lobby(5);
+  players[0]!.send({ type: 'start' });
+  await Promise.all(players.map((p) => p.roomWhere((r) => r.game !== null)));
+  const early = lastBackup(players[1]!);
+  const { game } = players[0]!.room!;
+  const president = players.find((p) => p.room!.you === game!.presidentId)!;
+  president.send({ type: 'action', step: game!.step, action: anyMove(president.room!.game!)! });
+  await Promise.all(players.map((p) => p.roomWhere((r) => r.game!.phase === 'voting')));
+  const before = players.map((p) => p.room!);
+  const seats = await Promise.all(players.map((p) => p.joined()));
+  const backups = players.map(lastBackup);
+
+  await restart();
+  const back = [];
+  // The second player missed the last move, and comes back first.
+  for (const i of [1, 0, 2, 3, 4]) {
+    const client = await connect();
+    client.send({ type: 'resume', code, token: seats[i]!.token, backup: i === 1 ? early : backups[i]! });
+    await client.roomWhere((r) => r.members[i]!.connected);
+    back[i] = client;
+  }
+  for (const [i, client] of back.entries()) {
+    const room = await client!.roomWhere((r) => r.members.every((m) => m.connected));
+    expect(room).toEqual(before[i]);
+  }
+  for (const client of back) {
+    client!.send({ type: 'action', step: client!.room!.game!.step, action: { type: 'vote', ja: true } });
+  }
+  await back[0]!.roomWhere((r) => r.game!.phase === 'presidentLegislation');
+
+  // An old copy cannot turn back a game that has moved on.
+  const cheat = await connect();
+  cheat.send({ type: 'resume', code, token: seats[1]!.token, backup: early });
+  expect((await cheat.roomWhere(() => true)).game!.phase).toBe('presidentLegislation');
+});
+
+test('a copy from another server or a made-up copy opens nothing', async () => {
+  const { code, players } = await lobby(2);
+  const { token } = await players[0]!.joined();
+  const backup = lastBackup(players[0]!);
+  await restart({ ...OPTIONS, backupSecret: 'another secret' });
+  for (const copy of [backup, 'nonsense', undefined]) {
+    const client = await connect();
+    client.send({ type: 'resume', code, token, backup: copy });
+    await client.error('sessionExpired');
+  }
+});
+
+test('one address cannot fill the server with rooms or connections', async () => {
+  await restart({
+    ...OPTIONS,
+    addressLimits: { connections: 5, newRooms: { max: 3, windowMs: 60_000 } },
+  });
+  for (let i = 0; i < 3; i++) await lobby(1);
+  const fourth = await connect();
+  fourth.send({ type: 'create', name: 'Ada' });
+  await fourth.error('tooFast');
+  await connect();
+  const [error] = await once(new Client(base).ws, 'error');
+  expect(String(error)).toContain('429');
+});
+
+test('guessing room codes is stopped, even over new connections', async () => {
+  const { code } = await lobby(1);
+  await restart({ ...OPTIONS, addressLimits: { failedJoins: { max: 6, windowMs: 60_000 } } });
+  for (let i = 0; i < 2; i++) {
+    const client = await connect();
+    for (let k = 0; k < 3; k++) client.send({ type: 'join', code, name: 'Ada' });
+    await client.until((all) => (all.length === 3 ? true : undefined));
+  }
+  const third = await connect();
+  third.send({ type: 'join', code, name: 'Ada' });
+  await third.error('tooFast');
+});
+
+test('floods, huge messages and binary data close the connection, and the server goes on', async () => {
+  const flood = await connect();
+  for (let i = 0; i < 200; i++) flood.ws.send('{"type":"ping"}');
+  await once(flood.ws, 'close');
+
+  const huge = await connect();
+  huge.send({ type: 'ping' });
+  huge.ws.send(JSON.stringify({ type: 'join', name: 'x'.repeat(10_000) }));
+  expect((await once(huge.ws, 'close'))[0]).toBe(1009);
+
+  const binary = await connect();
+  binary.ws.send(Buffer.from([1, 2, 3]));
+  expect((await once(binary.ws, 'close'))[0]).toBe(1009);
+
+  await lobby(2);
+});
+
+test('everyone is told when the host moves a seat', async () => {
+  const { code, players } = await lobby(5);
+  players[0]!.send({ type: 'start' });
+  const { members } = await players[0]!.roomWhere((r) => r.game !== null);
+  players[2]!.ws.terminate();
+  await players[0]!.roomWhere((r) => !r.members[2]!.connected);
+  const other = await connect();
+  other.send({ type: 'askSeat', code, playerId: members[2]!.id });
+  const { seatRequests } = await players[0]!.roomWhere((r) => r.seatRequests.length === 1);
+  players[0]!.send({ type: 'answerSeat', requestId: seatRequests[0]!.id, accept: true });
+  const notice = await players[4]!.until((all) => all.find((m) => m.type === 'notice'));
+  expect(notice.message).toContain('Player 3');
+});

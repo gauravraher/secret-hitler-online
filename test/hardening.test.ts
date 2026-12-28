@@ -1,0 +1,56 @@
+import { expect, test } from 'vitest';
+import type { IncomingMessage } from 'node:http';
+import { addressOf, RateLimiter } from '../server/limits.ts';
+import { cleanName } from '../server/rooms.ts';
+import { Sealer } from '../server/seal.ts';
+
+const request = (remoteAddress: string, headers: Record<string, string> = {}) =>
+  ({ headers, socket: { remoteAddress } }) as unknown as IncomingMessage;
+
+test('the proxy header counts only when the proxy is trusted', () => {
+  const req = request('10.0.0.1', { 'cf-connecting-ip': '203.0.113.9' });
+  expect(addressOf(req, true)).toBe('203.0.113.9');
+  expect(addressOf(req, false)).toBe('10.0.0.1');
+});
+
+test('one IPv6 network counts as one address', () => {
+  const of = (ip: string) => addressOf(request(ip), false);
+  expect(of('2001:db8:1:2::5')).toBe(of('2001:0db8:0001:0002:ffff:1:2:3'));
+  expect(of('2001:db8:1:2::5')).not.toBe(of('2001:db8:1:3::5'));
+  expect(of('::ffff:203.0.113.9')).toBe('::ffff:203.0.113.9');
+});
+
+test('a rate limit opens again, and forgets old addresses', () => {
+  let now = 0;
+  const limiter = new RateLimiter({ max: 2, windowMs: 100 }, () => now);
+  limiter.add('a');
+  expect(limiter.isOver('a')).toBe(false);
+  limiter.add('a');
+  expect(limiter.isOver('a')).toBe(true);
+  expect(limiter.isOver('b')).toBe(false);
+  now = 101;
+  expect(limiter.isOver('a')).toBe(false);
+});
+
+test('names cannot copy the "You" label or break the layout', () => {
+  expect(() => cleanName(' yOu ')).toThrow();
+  expect(cleanName('A\u202Eb')).toBe('A b');
+  expect(cleanName(`Z${'\u0335'.repeat(40)}`)).toBe('Z\u0335\u0335');
+  expect(cleanName('José')).toBe('José');
+});
+
+test('a sealed copy cannot be read, changed or opened with another key', () => {
+  const sealer = new Sealer('one');
+  const sealed = sealer.seal({ role: 'hitler' });
+  expect(sealer.open(sealed)).toEqual({ role: 'hitler' });
+  expect(Buffer.from(sealed, 'base64url').toString('latin1')).not.toContain('hitler');
+  expect(new Sealer('two').open(sealed)).toBeNull();
+  expect(new Sealer(undefined).open(sealed)).toBeNull();
+  const bytes = Buffer.from(sealed, 'base64url');
+  for (let i = 0; i < bytes.length; i++) {
+    const changed = Buffer.from(bytes);
+    changed[i]! ^= 1;
+    expect(sealer.open(changed.toString('base64url'))).toBeNull();
+  }
+  for (const junk of ['', 'x', null, 5, {}, 'A'.repeat(5000)]) expect(sealer.open(junk)).toBeNull();
+});
