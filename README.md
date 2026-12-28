@@ -32,3 +32,10 @@ created by Goat, Wolf, & Cabbage LLC and licensed under
 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). It is not affiliated
 with or endorsed by them. Changes: adapted for online play, with original artwork and wording.
 This project is non-commercial and shared under the same licence; see `LICENSE`.
+
+## Put it online
+
+`render.yaml` describes the site for [Render](https://render.com). Any host that runs Node 22
+and allows WebSockets also works: build with `npm ci --include=dev && npm run build`, run
+`npm start`, and set `PORT`. Run a single copy, because rooms live in memory. A restart ends
+the games in progress.

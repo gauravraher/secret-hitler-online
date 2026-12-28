@@ -1,0 +1,60 @@
+// Messages between the browser and the server. Shared by both sides.
+import type { Action, GameView } from './engine/index.ts';
+
+export const MIN_PLAYERS = 5;
+export const MAX_PLAYERS = 10;
+export const MAX_NAME_LENGTH = 16;
+/** No vowels, or letters and digits that look alike, so codes are easy to read aloud. */
+export const CODE_ALPHABET = 'BCDFGHJKMNPQRTVWXYZ';
+export const CODE_LENGTH = 5;
+
+export interface RoomMember {
+  id: string;
+  name: string;
+  connected: boolean;
+  isHost: boolean;
+}
+
+export interface RoomState {
+  code: string;
+  you: string;
+  members: RoomMember[];
+  /** Null while the room is in the lobby. */
+  game: GameView | null;
+}
+
+export type ClientMessage =
+  | { type: 'create'; name: string }
+  | { type: 'join'; code: string; name: string }
+  | { type: 'resume'; code: string; token: string }
+  | { type: 'start' }
+  | { type: 'action'; step: number; action: Action }
+  | { type: 'kick'; playerId: string }
+  | { type: 'leave' }
+  | { type: 'backToLobby' }
+  | { type: 'ping' };
+
+export type ErrorCode =
+  | 'badMessage'
+  | 'badName'
+  | 'nameTaken'
+  | 'noRoom'
+  | 'roomFull'
+  | 'gameInProgress'
+  | 'sessionExpired'
+  | 'notHost'
+  | 'notEnoughPlayers'
+  | 'notInRoom'
+  | 'stale'
+  | 'notAllowed'
+  | 'tooFast'
+  | 'serverFull';
+
+export type ServerMessage =
+  /** Sent once on create or join. The token lets this browser rejoin the same seat. */
+  | { type: 'joined'; code: string; playerId: string; token: string }
+  | { type: 'state'; room: RoomState }
+  | { type: 'error'; code: ErrorCode; message: string }
+  /** The player is no longer in the room and should not try to resume. */
+  | { type: 'removed'; reason: 'kicked' | 'left' | 'replaced' }
+  | { type: 'pong' };

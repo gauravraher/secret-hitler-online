@@ -1,0 +1,12 @@
+# Lets the site be deployed on Render from one link. See README.md.
+services:
+  - type: web
+    name: secret-hitler-online
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
