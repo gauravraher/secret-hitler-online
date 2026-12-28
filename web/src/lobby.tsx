@@ -39,7 +39,7 @@ export function Home(props: { onCreate: () => void; onJoin: () => void }) {
     <main class="home">
       <div class="hero" dangerouslySetInnerHTML={{ __html: hero }} />
       <div class="pg home-text">
-        <h1>Closed Session</h1>
+        <h1>Weasels in Ties</h1>
         <p class="lead">
           A hidden-role game for 5 to 10 friends. Pass laws, pick your allies and find the player
           hiding as Hitler.
@@ -207,7 +207,7 @@ export function InviteButtons({ code }: { code: string }) {
             class="b dark"
             onClick={() => {
               // Closing the share menu also lands here, and needs no message.
-              navigator.share({ title: 'Closed Session', text: 'Join my game', url }).catch(() => {});
+              navigator.share({ title: 'Weasels in Ties', text: 'Join my game', url }).catch(() => {});
             }}
           >
             Share invite
