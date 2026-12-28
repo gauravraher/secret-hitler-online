@@ -105,6 +105,19 @@ test('everyone in the lobby sees each player join', async () => {
   }
 });
 
+test('a chosen portrait is kept unless someone already has it', async () => {
+  const host = await connect();
+  host.send({ type: 'create', name: 'Ada', face: 4 });
+  const { code } = await host.joined();
+  for (const [name, face] of [['Ben', 4], ['Cy', 7], ['Di', 99]] as const) {
+    const guest = await connect();
+    guest.send({ type: 'join', code, name, face });
+    await guest.joined();
+  }
+  const room = await host.roomWhere((r) => r.members.length === 4);
+  expect(room.members.map((m) => m.face)).toEqual([4, 0, 7, 1]);
+});
+
 test('codes can be typed in lower case with spaces', async () => {
   const { code } = await lobby(1);
   const guest = await connect();
@@ -213,7 +226,7 @@ test('the host can give an absent player their seat back on a new device', async
   const phone = await connect();
   phone.send({ type: 'join', code, name: 'Anything' });
   const offer = await phone.until((all) => all.find((m) => m.type === 'openSeats'));
-  expect(offer.seats).toEqual([{ id: before.you, name: 'Player 3' }]);
+  expect(offer.seats).toEqual([{ id: before.you, name: 'Player 3', face: 2 }]);
   phone.send({ type: 'askSeat', code, playerId: before.you });
   const { seatRequests } = await players[0]!.roomWhere((r) => r.seatRequests.length === 1);
   expect(players[1]!.room!.seatRequests).toEqual([]);

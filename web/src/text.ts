@@ -31,21 +31,16 @@ export const POWER_HELP: Record<Power, string> = {
 };
 
 export const WIN_REASON: Record<WinReason, string> = {
-  liberalPolicies: 'Five liberal policies were enacted.',
-  fascistPolicies: 'Six fascist policies were enacted.',
+  liberalPolicies: 'Five Liberal policies were enacted.',
+  fascistPolicies: 'Six Fascist policies were enacted.',
   hitlerExecuted: 'Hitler was executed.',
-  hitlerElected: 'Hitler was elected Chancellor after three fascist policies.',
+  hitlerElected: 'Hitler was elected Chancellor after three Fascist policies.',
 };
-
-export function joinNames(names: string[]): string {
-  if (names.length < 2) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-}
 
 export function countPolicies(policies: Policy[]): string {
   const fascist = policies.filter((p) => p === 'fascist').length;
   const liberal = policies.length - fascist;
-  return [liberal && `${liberal} liberal`, fascist && `${fascist} fascist`]
+  return [liberal && `${liberal} Liberal`, fascist && `${fascist} Fascist`]
     .filter(Boolean)
     .join(', ');
 }
@@ -74,7 +69,7 @@ export function describeEvent(view: GameView, entry: LogEntryView): string | nul
       return `You drew ${countPolicies(entry.policies)}.`;
     case 'presidentDiscarded':
     case 'chancellorDiscarded':
-      return `You discarded a ${entry.policy} policy.`;
+      return `You discarded a ${PARTY_NAME[entry.policy]} policy.`;
     case 'chancellorReceived':
       return `You were handed ${countPolicies(entry.policies)}.`;
     case 'vetoProposed':
@@ -85,18 +80,18 @@ export function describeEvent(view: GameView, entry: LogEntryView): string | nul
       return 'The veto was agreed. Both policies were discarded.';
     case 'policyEnacted':
       return entry.chaos
-        ? `Three governments failed, so the top policy was enacted: ${entry.policy}.`
-        : `A ${entry.policy} policy was enacted.`;
+        ? `Three governments failed, so the top policy was enacted: ${PARTY_NAME[entry.policy]}.`
+        : `A ${PARTY_NAME[entry.policy]} policy was enacted.`;
     case 'deckReshuffled':
       return `The discards were shuffled back in. ${entry.drawCount} policies in the deck.`;
     case 'investigated':
       return `${name(entry.presidentId)} investigated ${object(entry.targetId)}.`;
     case 'investigationResult':
-      return `You learned that ${name(entry.targetId)} belongs to the ${entry.party} party.`;
+      return `You learned that ${name(entry.targetId)} belongs to the ${PARTY_NAME[entry.party]} party.`;
     case 'peeked':
       return `${name(entry.presidentId)} looked at the next three policies.`;
     case 'peekResult':
-      return `Next in the deck: ${entry.policies.join(', ')}.`;
+      return `Next in the deck: ${entry.policies.map((p) => PARTY_NAME[p]).join(', ')}.`;
     case 'specialElection':
       return `${name(entry.presidentId)} chose ${object(entry.targetId)} to run for President next.`;
     case 'executed':
@@ -122,8 +117,8 @@ export function promptFor(view: GameView): Prompt {
   switch (view.phase) {
     case 'nomination':
       return mine
-        ? say('Choose your Chancellor', 'Tap a player. Everyone then votes on the two of you.')
-        : say(`${president} is choosing a Chancellor`, 'You will all vote on the choice.');
+        ? say('Pick your Chancellor', 'You are President. Tap a player to nominate them.')
+        : say(`${president} is choosing a Chancellor`, 'You all vote next.');
     case 'voting': {
       const ballot = `President ${president}, Chancellor ${chancellor}`;
       const left = view.waitingOn.length;
@@ -142,7 +137,12 @@ export function promptFor(view: GameView): Prompt {
     case 'vetoDecision':
       return mine
         ? say(`${chancellor} wants to veto`, 'If you agree, both policies go and the government counts as failed.')
-        : say(`${president} is deciding on a veto`, `${chancellor} wants to discard both policies.`);
+        : say(
+            `${president} is deciding on a veto`,
+            view.chancellorId === view.viewerId
+              ? 'If they refuse, you must enact one policy.'
+              : `${chancellor} wants to reject both policies.`,
+          );
     case 'investigate':
       return mine
         ? say('Investigate a player', 'Only you will see their party.')
@@ -161,12 +161,77 @@ export function promptFor(view: GameView): Prompt {
         : say(`${president} is picking the next President`, 'Anyone else can be chosen.');
     case 'execution':
       return mine
-        ? say('Execute a player', 'If it is Hitler, liberals win. Otherwise the role stays secret.')
-        : say(`${president} is choosing someone to execute`, 'If it is Hitler, liberals win.');
+        ? say('Execute a player', 'If it is Hitler, Liberals win. Otherwise the role stays secret.')
+        : say(`${president} is choosing someone to execute`, 'If it is Hitler, Liberals win.');
     case 'gameOver':
       return say(
         view.winner ? `${PARTY_NAME[view.winner.team]}s win` : 'Game over',
         view.winner ? WIN_REASON[view.winner.reason] : '',
       );
   }
+}
+
+export const SEATS: Record<number, string> = {
+  5: '3 Liberals, 1 Fascist and Hitler',
+  6: '4 Liberals, 1 Fascist and Hitler',
+  7: '4 Liberals, 2 Fascists and Hitler',
+  8: '5 Liberals, 2 Fascists and Hitler',
+  9: '5 Liberals, 3 Fascists and Hitler',
+  10: '6 Liberals, 3 Fascists and Hitler',
+};
+
+export function roleGoal(view: GameView, role: Role): string {
+  if (role === 'liberal') {
+    return 'Pass five Liberal policies, or find Hitler and have them executed. You don’t know who to trust.';
+  }
+  if (role === 'fascist') return 'Protect Hitler, spread doubt and pass six Fascist policies.';
+  const allies =
+    view.players.length <= 6
+      ? 'You and your ally know each other.'
+      : 'Your allies know you, but you don’t know them.';
+  return `Act like a Liberal. After three Fascist policies, you win if you are elected Chancellor. ${allies}`;
+}
+
+/** One election and everything that followed from it, for the history. */
+export interface Round {
+  number: number;
+  presidentId: string;
+  chancellorId: string;
+  votes: { playerId: string; ja: boolean }[];
+  passed: boolean;
+  policy: Policy | null;
+  /** Powers used, vetoes, and what this player privately saw. */
+  notes: { text: string; private: boolean }[];
+}
+
+export function roundsOf(view: GameView): Round[] {
+  const rounds: Round[] = [];
+  for (const entry of view.log) {
+    if (entry.type === 'voteResult') {
+      rounds.push({
+        number: rounds.length + 1,
+        presidentId: entry.presidentId,
+        chancellorId: entry.chancellorId,
+        votes: entry.votes,
+        passed: entry.passed,
+        policy: null,
+        notes: [],
+      });
+      continue;
+    }
+    const round = rounds.at(-1);
+    if (!round || entry.type === 'nominated' || entry.type === 'gameOver') continue;
+    if (entry.type === 'policyEnacted') {
+      round.policy = entry.policy;
+      if (!entry.chaos) continue;
+    }
+    const text = describeEvent(view, entry);
+    if (text) round.notes.push({ text, private: entry.private });
+  }
+  return rounds;
+}
+
+export function roundNumber(view: GameView): number {
+  const voted = view.log.filter((e) => e.type === 'voteResult').length;
+  return view.phase === 'nomination' || view.phase === 'voting' ? voted + 1 : Math.max(1, voted);
 }

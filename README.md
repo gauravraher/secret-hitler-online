@@ -1,4 +1,4 @@
-# secret-hitler-online
+# Closed Session
 
 A modern, phone-first way to play the board game Secret Hitler online with 5 to 10 friends.
 No accounts: create a room, share the link, play.
@@ -34,6 +34,8 @@ with or endorsed by them. Changes: adapted for online play, with original artwor
 This project is non-commercial and shared under the same licence; see `LICENSE`.
 
 ## Put it online
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/gauravraher/secret-hitler-online)
 
 `render.yaml` describes the site for [Render](https://render.com). Any host that runs Node 22
 and allows WebSockets also works: build with `npm ci --include=dev && npm run build`, run

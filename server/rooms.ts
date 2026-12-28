@@ -6,6 +6,7 @@ import type { Action, GameState } from '../src/engine/index.ts';
 import {
   CODE_ALPHABET,
   CODE_LENGTH,
+  FACES,
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
   MIN_PLAYERS,
@@ -21,6 +22,7 @@ export interface Connection {
 interface Member {
   id: string;
   name: string;
+  face: number;
   token: string;
   connection: Connection | null;
   disconnectedAt: number | null;
@@ -102,7 +104,7 @@ export class Rooms {
     return this.#rooms.size;
   }
 
-  create(rawName: unknown, connection: Connection): void {
+  create(rawName: unknown, face: unknown, connection: Connection): void {
     const name = cleanName(rawName);
     if (this.#rooms.size >= this.#limits.maxRooms) {
       throw new RoomError('serverFull', 'The site is full right now. Try again in a few minutes.');
@@ -116,16 +118,16 @@ export class Rooms {
       lastActive: this.#now(),
     };
     this.#rooms.set(room.code, room);
-    this.#addMember(room, name, connection);
+    this.#addMember(room, name, face, connection);
   }
 
-  join(rawCode: unknown, rawName: unknown, connection: Connection): void {
+  join(rawCode: unknown, rawName: unknown, face: unknown, connection: Connection): void {
     const room = this.#find(rawCode);
     const name = cleanName(rawName);
     if (room.game) {
       const seats = room.members
         .filter((m) => !m.connection)
-        .map(({ id, name }) => ({ id, name }));
+        .map(({ id, name, face: seatFace }) => ({ id, name, face: seatFace }));
       if (seats.length === 0) {
         throw new RoomError('gameInProgress', 'That game has already started.');
       }
@@ -138,7 +140,7 @@ export class Rooms {
     if (room.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
       throw new RoomError('nameTaken', 'Someone in the room already has that name.');
     }
-    this.#addMember(room, name, connection);
+    this.#addMember(room, name, face, connection);
   }
 
   /** Take back a seat after a dropped connection, a reload or a closed tab. */
@@ -191,7 +193,7 @@ export class Rooms {
     this.#sit(room, member, request.connection);
   }
 
-  /** Forget the seat requests of a connection that closed. */
+  /** Forget the seat requests of a connection that closed or changed its mind. */
   forget(connection: Connection): void {
     for (const room of this.#rooms.values()) {
       if (!room.seatRequests.some((r) => r.connection === connection)) continue;
@@ -297,10 +299,11 @@ export class Rooms {
     }
   }
 
-  #addMember(room: Room, name: string, connection: Connection): void {
+  #addMember(room: Room, name: string, face: unknown, connection: Connection): void {
     const member: Member = {
       id: randomUUID(),
       name,
+      face: freeFace(room, face),
       token: newToken(),
       connection: null,
       disconnectedAt: null,
@@ -368,6 +371,7 @@ export class Rooms {
         name: m.name,
         connected: m.connection !== null,
         isHost: m.id === room.hostId,
+        face: m.face,
       })),
       seatRequests:
         viewer.id === room.hostId
@@ -411,4 +415,11 @@ function normalCode(raw: unknown): string {
 
 function newToken(): string {
   return randomBytes(24).toString('base64url');
+}
+
+/** The portrait they asked for, or the first one nobody in the room has. */
+function freeFace(room: Room, wanted: unknown): number {
+  const taken = new Set(room.members.map((m) => m.face));
+  const faces = Array.from({ length: FACES }, (_, i) => i).filter((i) => !taken.has(i));
+  return faces.find((i) => i === wanted) ?? faces[0]!;
 }

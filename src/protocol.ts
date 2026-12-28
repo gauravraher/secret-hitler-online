@@ -3,7 +3,9 @@ import type { Action, GameView } from './engine/index.ts';
 
 export const MIN_PLAYERS = 5;
 export const MAX_PLAYERS = 10;
-export const MAX_NAME_LENGTH = 16;
+export const MAX_NAME_LENGTH = 14;
+/** How many player portraits there are. At least one for each seat. */
+export const FACES = 10;
 /** No vowels, or letters and digits that look alike, so codes are easy to read aloud. */
 export const CODE_ALPHABET = 'BCDFGHJKMNPQRTVWXYZ';
 export const CODE_LENGTH = 5;
@@ -13,6 +15,14 @@ export interface RoomMember {
   name: string;
   connected: boolean;
   isHost: boolean;
+  /** Which portrait they use. No two people in a room share one. */
+  face: number;
+}
+
+export interface OpenSeat {
+  id: string;
+  name: string;
+  face: number;
 }
 
 export interface SeatRequest {
@@ -32,10 +42,11 @@ export interface RoomState {
 }
 
 export type ClientMessage =
-  | { type: 'create'; name: string }
-  | { type: 'join'; code: string; name: string }
+  | { type: 'create'; name: string; face?: number }
+  | { type: 'join'; code: string; name: string; face?: number }
   | { type: 'resume'; code: string; token: string }
   | { type: 'askSeat'; code: string; playerId: string }
+  | { type: 'cancelAsk' }
   | { type: 'answerSeat'; requestId: string; accept: boolean }
   | { type: 'start' }
   | { type: 'action'; step: number; action: Action }
@@ -65,7 +76,7 @@ export type ServerMessage =
   /** Sent once on create or join. The token lets this browser rejoin the same seat. */
   | { type: 'joined'; code: string; playerId: string; token: string }
   /** The game has started, but these players are away. Someone may ask for their own seat back. */
-  | { type: 'openSeats'; code: string; seats: { id: string; name: string }[] }
+  | { type: 'openSeats'; code: string; seats: OpenSeat[] }
   | { type: 'seatAsked' }
   | { type: 'state'; room: RoomState }
   | { type: 'error'; code: ErrorCode; message: string }

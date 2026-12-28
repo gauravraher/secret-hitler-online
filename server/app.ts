@@ -129,16 +129,18 @@ function attach(ws: WebSocket, rooms: Rooms): void {
     switch (message?.type) {
       case 'create':
         needNoSeat();
-        return rooms.create(message.name, connection);
+        return rooms.create(message.name, message.face, connection);
       case 'join':
         needNoSeat();
-        return rooms.join(message.code, message.name, connection);
+        return rooms.join(message.code, message.name, message.face, connection);
       case 'resume':
         needNoSeat();
         return rooms.resume(message.code, message.token, connection);
       case 'askSeat':
         needNoSeat();
         return rooms.askSeat(message.code, message.playerId, connection);
+      case 'cancelAsk':
+        return rooms.forget(connection);
       case 'answerSeat':
         return rooms.answerSeat(needSeat(), message.requestId, message.accept);
       case 'start':

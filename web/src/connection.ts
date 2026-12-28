@@ -1,5 +1,5 @@
 // Keeps one live connection to the server and takes the seat back after a drop.
-import type { ClientMessage, RoomState, ServerMessage } from '../../src/protocol.ts';
+import type { ClientMessage, OpenSeat, RoomState, ServerMessage } from '../../src/protocol.ts';
 
 export interface SavedSeat {
   code: string;
@@ -12,7 +12,7 @@ export interface ConnectionState {
   /** Something to tell the player. The id changes each time, even for the same text. */
   notice: { id: number; text: string } | null;
   /** A started game whose absent players may include this person. */
-  openSeats: { code: string; seats: { id: string; name: string }[]; asked: boolean } | null;
+  openSeats: { code: string; seats: OpenSeat[]; asked: boolean } | null;
   /** This seat was opened in another tab or on another device. */
   movedAway: boolean;
 }
@@ -53,7 +53,13 @@ export class GameConnection {
   readonly #listener: (state: ConnectionState) => void;
   readonly #url: string;
 
-  constructor(url: string, listener: (state: ConnectionState) => void) {
+  /** Pass the room code from the address, so an invite wins over a seat in another room. */
+  constructor(
+    url: string,
+    invitedTo: string | null,
+    listener: (state: ConnectionState) => void,
+  ) {
+    if (invitedTo && this.#seat?.code !== invitedTo) this.#seat = null;
     this.#url = url;
     this.#listener = listener;
     this.#open();
@@ -81,7 +87,17 @@ export class GameConnection {
   }
 
   closeOpenSeats(): void {
+    if (this.state.openSeats?.asked) this.send({ type: 'cancelAsk' });
     this.#set({ openSeats: null });
+  }
+
+  clearNotice(): void {
+    this.#set({ notice: null });
+  }
+
+  /** Try again now instead of waiting for the next retry. */
+  retry(): void {
+    this.#checkNow();
   }
 
   /** Use the seat here again after it was opened somewhere else. */
