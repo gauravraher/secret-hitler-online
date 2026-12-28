@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { createApp } from '../server/app.ts';
+import type { Action, GameView } from '../src/engine/index.ts';
 import type { ClientMessage, RoomState, ServerMessage } from '../src/protocol.ts';
 
 let app: ReturnType<typeof createApp>;
@@ -239,3 +240,63 @@ test('nobody can ask for the seat of a connected player', async () => {
   stranger.send({ type: 'askSeat', code, playerId: room.members[1]!.id });
   await stranger.error('notAllowed');
 });
+
+/** A legal move for this player, or null when there is nothing to do. */
+function anyMove(view: GameView): Action | null {
+  const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
+  if (!view.waitingOn.includes(view.viewerId!) || view.legalActions.length === 0) return null;
+  const legal = pick(view.legalActions);
+  switch (legal.type) {
+    case 'vote':
+      return { type: 'vote', ja: Math.random() < 0.7 };
+    case 'presidentDiscard':
+    case 'chancellorDiscard':
+      return { type: legal.type, index: Math.floor(Math.random() * legal.handSize) };
+    case 'answerVeto':
+      return { type: 'answerVeto', accept: Math.random() < 0.5 };
+    case 'proposeVeto':
+    case 'acknowledge':
+      return { type: legal.type };
+    default:
+      return { type: legal.type, targetId: pick(legal.targetIds) };
+  }
+}
+
+test.each([5, 6, 7, 8, 9, 10])(
+  'plays a whole game with %i players, and nobody is sent a secret',
+  async (count) => {
+    const { players } = await lobby(count);
+    // The test plays faster than people do, so stay below the message limit.
+    const play = (p: Client) => {
+      const game = p.room?.game;
+      const move = game && anyMove(game);
+      if (move) p.send({ type: 'action', step: game.step, action: move });
+    };
+    players[0]!.send({ type: 'start' });
+    await Promise.all(players.map((p) => p.roomWhere((r) => r.game !== null)));
+
+    for (let turn = 0; turn < 400; turn++) {
+      const game = players[0]!.room!.game!;
+      if (game.phase === 'gameOver') break;
+      const actors = players.filter((p) => game.waitingOn.includes(p.room!.you));
+      for (const p of actors) play(p);
+      await Promise.all(players.map((p) => p.roomWhere((r) => r.game!.step > game.step)));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+
+    for (const p of players) {
+      expect(p.room!.game!.phase).toBe('gameOver');
+      for (const m of p.messages) {
+        if (m.type !== 'state' || !m.room.game || m.room.game.phase === 'gameOver') continue;
+        const { game } = m.room;
+        const me = game.players.find((q) => q.id === m.room.you)!;
+        const known = game.players.filter((q) => q.role && q.id !== me.id);
+        const mayKnow = me.role === 'fascist' || (me.role === 'hitler' && count <= 6);
+        if (!mayKnow) expect(known).toEqual([]);
+        expect(JSON.stringify(game)).not.toMatch(/drawPile|discardPile|"hand"|visibleTo|"rng"/);
+      }
+      expect(p.messages.filter((m) => m.type === 'error')).toEqual([]);
+    }
+  },
+  60_000,
+);

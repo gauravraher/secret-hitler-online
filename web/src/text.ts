@@ -1,0 +1,172 @@
+// Every sentence the game screens build from game data, in our own words.
+import type {
+  GameView,
+  LogEntryView,
+  Party,
+  Policy,
+  Power,
+  Role,
+  WinReason,
+} from '../../src/engine/index.ts';
+
+export const PARTY_NAME: Record<Party, string> = { liberal: 'Liberal', fascist: 'Fascist' };
+export const ROLE_NAME: Record<Role, string> = {
+  liberal: 'Liberal',
+  fascist: 'Fascist',
+  hitler: 'Hitler',
+};
+
+export const POWER_NAME: Record<Power, string> = {
+  investigate: 'Investigate',
+  specialElection: 'Special election',
+  peek: 'Peek',
+  execution: 'Execution',
+};
+
+export const POWER_HELP: Record<Power, string> = {
+  investigate: 'The President secretly learns which party one player belongs to.',
+  specialElection: 'The President picks who runs for President next.',
+  peek: 'The President secretly looks at the next three policies.',
+  execution: 'The President removes one player from the game.',
+};
+
+export const WIN_REASON: Record<WinReason, string> = {
+  liberalPolicies: 'Five liberal policies were enacted.',
+  fascistPolicies: 'Six fascist policies were enacted.',
+  hitlerExecuted: 'Hitler was executed.',
+  hitlerElected: 'Hitler was elected Chancellor after three fascist policies.',
+};
+
+export function joinNames(names: string[]): string {
+  if (names.length < 2) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+export function countPolicies(policies: Policy[]): string {
+  const fascist = policies.filter((p) => p === 'fascist').length;
+  const liberal = policies.length - fascist;
+  return [liberal && `${liberal} liberal`, fascist && `${fascist} fascist`]
+    .filter(Boolean)
+    .join(', ');
+}
+
+export function nameOf(view: GameView, id: string | null): string {
+  if (id !== null && id === view.viewerId) return 'You';
+  return view.players.find((p) => p.id === id)?.name ?? 'Someone';
+}
+
+/** One line of the history. Null for events that need no line of their own. */
+export function describeEvent(view: GameView, entry: LogEntryView): string | null {
+  const name = (id: string | null) => nameOf(view, id);
+  const object = (id: string | null) => (id === view.viewerId ? 'you' : name(id));
+  switch (entry.type) {
+    case 'gameStarted':
+      return `Roles were dealt. ${name(entry.presidentId)} went first.`;
+    case 'nominated':
+      return `${name(entry.presidentId)} nominated ${object(entry.chancellorId)} for Chancellor.`;
+    case 'voteResult': {
+      const yes = entry.votes.filter((v) => v.ja).length;
+      return `The vote ${entry.passed ? 'passed' : 'failed'}, ${yes} to ${entry.votes.length - yes}.`;
+    }
+    case 'notHitler':
+      return `${name(entry.playerId)} ${entry.playerId === view.viewerId ? 'are' : 'is'} confirmed not Hitler.`;
+    case 'presidentDrew':
+      return `You drew ${countPolicies(entry.policies)}.`;
+    case 'presidentDiscarded':
+    case 'chancellorDiscarded':
+      return `You discarded a ${entry.policy} policy.`;
+    case 'chancellorReceived':
+      return `You were handed ${countPolicies(entry.policies)}.`;
+    case 'vetoProposed':
+      return `${name(entry.chancellorId)} asked for a veto.`;
+    case 'vetoRefused':
+      return `${name(entry.presidentId)} refused the veto.`;
+    case 'vetoed':
+      return 'The veto was agreed. Both policies were discarded.';
+    case 'policyEnacted':
+      return entry.chaos
+        ? `Three governments failed, so the top policy was enacted: ${entry.policy}.`
+        : `A ${entry.policy} policy was enacted.`;
+    case 'deckReshuffled':
+      return `The discards were shuffled back in. ${entry.drawCount} policies in the deck.`;
+    case 'investigated':
+      return `${name(entry.presidentId)} investigated ${object(entry.targetId)}.`;
+    case 'investigationResult':
+      return `You learned that ${name(entry.targetId)} belongs to the ${entry.party} party.`;
+    case 'peeked':
+      return `${name(entry.presidentId)} looked at the next three policies.`;
+    case 'peekResult':
+      return `Next in the deck: ${entry.policies.join(', ')}.`;
+    case 'specialElection':
+      return `${name(entry.presidentId)} chose ${object(entry.targetId)} to run for President next.`;
+    case 'executed':
+      return `${name(entry.presidentId)} executed ${object(entry.targetId)}.`;
+    case 'gameOver':
+      return `${PARTY_NAME[entry.winner]}s won. ${WIN_REASON[entry.reason]}`;
+  }
+}
+
+export interface Prompt {
+  title: string;
+  detail: string;
+  /** The game is waiting for this player. */
+  mine: boolean;
+}
+
+/** What is happening now, and what this player should do about it. */
+export function promptFor(view: GameView): Prompt {
+  const mine = view.viewerId !== null && view.waitingOn.includes(view.viewerId);
+  const president = nameOf(view, view.presidentId);
+  const chancellor = nameOf(view, view.chancellorId);
+  const say = (title: string, detail: string): Prompt => ({ title, detail, mine });
+  switch (view.phase) {
+    case 'nomination':
+      return mine
+        ? say('Choose your Chancellor', 'Tap a player. Everyone then votes on the two of you.')
+        : say(`${president} is choosing a Chancellor`, 'You will all vote on the choice.');
+    case 'voting': {
+      const ballot = `President ${president}, Chancellor ${chancellor}`;
+      const left = view.waitingOn.length;
+      return mine
+        ? say('Vote on this government', ballot)
+        : say(`Waiting for ${left} ${left === 1 ? 'vote' : 'votes'}`, ballot);
+    }
+    case 'presidentLegislation':
+      return mine
+        ? say('Discard one policy', 'The other two go to your Chancellor. Nobody sees what you discard.')
+        : say(`${president} is discarding a policy`, 'The Chancellor gets the other two.');
+    case 'chancellorLegislation':
+      return mine
+        ? say('Enact one policy', 'The other is discarded in secret.')
+        : say(`${chancellor} is choosing a policy to enact`, 'One of two will be enacted.');
+    case 'vetoDecision':
+      return mine
+        ? say(`${chancellor} wants to veto`, 'If you agree, both policies go and the government counts as failed.')
+        : say(`${president} is deciding on a veto`, `${chancellor} wants to discard both policies.`);
+    case 'investigate':
+      return mine
+        ? say('Investigate a player', 'Only you will see their party.')
+        : say(`${president} is choosing someone to investigate`, 'Only the President sees the result.');
+    case 'investigateResult':
+      return mine
+        ? say('Your investigation', 'You can tell the others the truth, or not.')
+        : say(`${president} is reading a party card`, 'Ask what it says.');
+    case 'peek':
+      return mine
+        ? say('The next three policies', 'Shown in the order they will be drawn.')
+        : say(`${president} is looking at the next three policies`, 'Ask what is coming.');
+    case 'specialElection':
+      return mine
+        ? say('Pick the next President', 'After that turn, play goes on from your left.')
+        : say(`${president} is picking the next President`, 'Anyone else can be chosen.');
+    case 'execution':
+      return mine
+        ? say('Execute a player', 'If it is Hitler, liberals win. Otherwise the role stays secret.')
+        : say(`${president} is choosing someone to execute`, 'If it is Hitler, liberals win.');
+    case 'gameOver':
+      return say(
+        view.winner ? `${PARTY_NAME[view.winner.team]}s win` : 'Game over',
+        view.winner ? WIN_REASON[view.winner.reason] : '',
+      );
+  }
+}
