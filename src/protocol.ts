@@ -15,6 +15,8 @@ export interface RoomMember {
   name: string;
   connected: boolean;
   isHost: boolean;
+  /** Played by the server, not a person. */
+  isBot: boolean;
   /** Which portrait they use. No two people in a room share one. */
   face: number;
 }
@@ -50,6 +52,8 @@ export type ClientMessage =
   | { type: 'answerSeat'; requestId: string; accept: boolean }
   | { type: 'start' }
   | { type: 'action'; step: number; action: Action }
+  /** Fill one empty seat with a computer player. Host only, in the lobby. */
+  | { type: 'addBot' }
   | { type: 'kick'; playerId: string }
   | { type: 'leave' }
   | { type: 'backToLobby' }

@@ -1,7 +1,8 @@
 # Closed Session
 
 A modern, phone-first way to play the board game Secret Hitler online with 5 to 10 friends.
-No accounts: create a room, share the link, play.
+No accounts: create a room, share the link, play. The host can fill empty seats with computer
+players, so one person can try a whole game.
 
 ## Layout
 

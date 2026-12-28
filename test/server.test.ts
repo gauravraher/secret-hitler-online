@@ -83,7 +83,7 @@ async function lobby(count: number): Promise<{ code: string; players: Client[] }
 }
 
 beforeEach(async () => {
-  app = createApp({ distDir: '/nonexistent' });
+  app = createApp({ distDir: '/nonexistent', limits: { botDelayMs: [1, 5] } });
   app.server.listen(0);
   await once(app.server, 'listening');
   base = `ws://localhost:${(app.server.address() as AddressInfo).port}/ws`;
@@ -313,3 +313,67 @@ test.each([5, 6, 7, 8, 9, 10])(
   },
   60_000,
 );
+
+async function withBots(bots: number): Promise<{ code: string; host: Client }> {
+  const { code, players } = await lobby(1);
+  const host = players[0]!;
+  for (let i = 0; i < bots; i++) host.send({ type: 'addBot' });
+  await host.roomWhere((r) => r.members.length === bots + 1);
+  return { code, host };
+}
+
+test.each([4, 9])('one person can play a whole game with %i computer players', async (bots) => {
+  const { host } = await withBots(bots);
+  expect(new Set(host.room!.members.map((m) => m.name)).size).toBe(bots + 1);
+  expect(new Set(host.room!.members.map((m) => m.face)).size).toBe(bots + 1);
+  host.send({ type: 'start' });
+  const deadline = Date.now() + 25_000;
+  let sentFor = -1;
+  while (host.room?.game?.phase !== 'gameOver' && Date.now() < deadline) {
+    const game = host.room?.game;
+    const move = game && game.step !== sentFor ? anyMove(game) : null;
+    if (move && game) {
+      sentFor = game.step;
+      host.send({ type: 'action', step: game.step, action: move });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(host.room?.game?.phase).toBe('gameOver');
+  host.send({ type: 'backToLobby' });
+  await host.roomWhere((r) => r.game === null && r.members.length === bots + 1);
+}, 30_000);
+
+test('computer players wait while nobody is connected, then carry on', async () => {
+  const { code, host } = await withBots(5);
+  const { token } = await host.joined();
+  host.send({ type: 'start' });
+  await host.roomWhere((r) => r.game !== null);
+  host.ws.terminate();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const back = await connect();
+  back.send({ type: 'resume', code, token });
+  const { game } = await back.roomWhere((r) => r.game !== null);
+  if (!game!.waitingOn.includes(back.room!.you)) {
+    await back.until(() => (back.room!.game!.step > game!.step ? true : undefined));
+  }
+});
+
+test('only the host adds computer players, and a person takes a seat from one', async () => {
+  const { code, host } = await withBots(8);
+  const guest = await connect();
+  guest.send({ type: 'join', code, name: 'Guest' });
+  await guest.joined();
+  guest.send({ type: 'addBot' });
+  await guest.error('notHost');
+  host.send({ type: 'addBot' });
+  await host.error('roomFull');
+  const second = await connect();
+  second.send({ type: 'join', code, name: 'Second' });
+  const room = await second.roomWhere((r) => r.members.length === 10);
+  expect(room.members.filter((m) => m.isBot).length).toBe(7);
+  // The room does not live on, or get a computer host, once the people have gone.
+  host.send({ type: 'leave' });
+  const after = await second.roomWhere((r) => r.members.length === 9);
+  expect(after.members.find((m) => m.isHost)!.isBot).toBe(false);
+});

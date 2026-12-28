@@ -11,6 +11,7 @@ import {
   MAX_PLAYERS,
   MIN_PLAYERS,
 } from '../src/protocol.ts';
+import { chooseAction } from './botBrain.ts';
 import type { ErrorCode, RoomState, ServerMessage } from '../src/protocol.ts';
 
 export interface Connection {
@@ -26,6 +27,14 @@ interface Member {
   token: string;
   connection: Connection | null;
   disconnectedAt: number | null;
+  /** Set for computer players, which never have a connection. */
+  bot: BotState | null;
+}
+
+interface BotState {
+  /** The step it is already thinking about, so one step gets one move. */
+  step: number;
+  timer: NodeJS.Timeout | null;
 }
 
 interface PendingSeat {
@@ -64,13 +73,21 @@ export interface RoomLimits {
   hostGraceMs: number;
   /** A room is deleted after this long with nobody connected. */
   emptyRoomMs: number;
+  /** Computer players wait between these two times, so people can follow the game. */
+  botDelayMs: [number, number];
 }
+
+const BOT_NAMES = [
+  'Agnes', 'Bruno', 'Clara', 'Dmitri', 'Elsa', 'Felix', 'Greta', 'Hugo', 'Ida', 'Jasper',
+  'Karin', 'Lukas',
+];
 
 const DEFAULT_LIMITS: RoomLimits = {
   maxRooms: 500,
   lobbyGraceMs: 2 * 60_000,
   hostGraceMs: 30_000,
   emptyRoomMs: 60 * 60_000,
+  botDelayMs: [2000, 5000],
 };
 
 export function cleanName(raw: unknown): string {
@@ -126,7 +143,7 @@ export class Rooms {
     const name = cleanName(rawName);
     if (room.game) {
       const seats = room.members
-        .filter((m) => !m.connection)
+        .filter((m) => !isPresent(m))
         .map(({ id, name, face: seatFace }) => ({ id, name, face: seatFace }));
       if (seats.length === 0) {
         throw new RoomError('gameInProgress', 'That game has already started.');
@@ -134,13 +151,30 @@ export class Rooms {
       connection.send({ type: 'openSeats', code: room.code, seats });
       return;
     }
-    if (room.members.length >= MAX_PLAYERS) {
+    // A person always matters more than a computer player.
+    const spare = room.members.length >= MAX_PLAYERS ? room.members.findLast((m) => m.bot) : null;
+    if (room.members.length >= MAX_PLAYERS && !spare) {
       throw new RoomError('roomFull', `That room already has ${MAX_PLAYERS} players.`);
     }
     if (room.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
       throw new RoomError('nameTaken', 'Someone in the room already has that name.');
     }
+    if (spare) room.members = room.members.filter((m) => m !== spare);
     this.#addMember(room, name, face, connection);
+  }
+
+  addBot(seat: Seat): void {
+    const room = this.#hostRoom(seat);
+    if (room.game) throw new RoomError('notAllowed', 'You can only add players in the lobby.');
+    if (room.members.length >= MAX_PLAYERS) {
+      throw new RoomError('roomFull', `The room already has ${MAX_PLAYERS} players.`);
+    }
+    const taken = new Set(room.members.map((m) => m.name.toLowerCase()));
+    const names = BOT_NAMES.filter((n) => !taken.has(n.toLowerCase()));
+    const member = this.#newMember(room, names[randomInt(names.length)]!, null);
+    member.bot = { step: -1, timer: null };
+    room.members.push(member);
+    this.#broadcast(room);
   }
 
   /** Take back a seat after a dropped connection, a reload or a closed tab. */
@@ -160,7 +194,7 @@ export class Rooms {
   askSeat(rawCode: unknown, playerId: unknown, connection: Connection): void {
     const room = this.#find(rawCode);
     const member = room.members.find((m) => m.id === playerId);
-    if (!room.game || !member || member.connection) {
+    if (!room.game || !member || isPresent(member)) {
       throw new RoomError('notAllowed', 'That seat is not free.');
     }
     room.seatRequests = room.seatRequests.filter((r) => r.connection !== connection);
@@ -274,12 +308,17 @@ export class Rooms {
     this.#removeMember(room, member.id);
   }
 
+  close(): void {
+    for (const room of this.#rooms.values()) stopBots(room);
+  }
+
   /** Drop abandoned seats and rooms, and replace a missing host. Call this every so often. */
   sweep(): void {
     const now = this.#now();
     for (const room of [...this.#rooms.values()]) {
       if (room.members.some((m) => m.connection)) room.lastActive = now;
       if (now - room.lastActive > this.#limits.emptyRoomMs) {
+        stopBots(room);
         this.#rooms.delete(room.code);
         continue;
       }
@@ -300,18 +339,23 @@ export class Rooms {
   }
 
   #addMember(room: Room, name: string, face: unknown, connection: Connection): void {
-    const member: Member = {
+    const member = this.#newMember(room, name, face);
+    room.members.push(member);
+    room.hostId ||= member.id;
+    this.#welcome(room, member, connection);
+    this.#sit(room, member, connection);
+  }
+
+  #newMember(room: Room, name: string, face: unknown): Member {
+    return {
       id: randomUUID(),
       name,
       face: freeFace(room, face),
       token: newToken(),
       connection: null,
       disconnectedAt: null,
+      bot: null,
     };
-    room.members.push(member);
-    room.hostId ||= member.id;
-    this.#welcome(room, member, connection);
-    this.#sit(room, member, connection);
   }
 
   #welcome(room: Room, member: Member, connection: Connection): void {
@@ -345,12 +389,13 @@ export class Rooms {
 
   #removeMember(room: Room, id: string): void {
     room.members = room.members.filter((m) => m.id !== id);
-    if (room.members.length === 0) {
+    if (room.members.every((m) => m.bot)) {
+      stopBots(room);
       this.#rooms.delete(room.code);
       return;
     }
     if (room.hostId === id) {
-      room.hostId = (room.members.find((m) => m.connection) ?? room.members[0]!).id;
+      room.hostId = (room.members.find((m) => m.connection) ?? room.members.find((m) => !m.bot)!).id;
     }
     this.#broadcast(room);
   }
@@ -360,6 +405,44 @@ export class Rooms {
     for (const m of room.members) {
       m.connection?.send({ type: 'state', room: this.#stateFor(room, m) });
     }
+    this.#wakeBots(room);
+  }
+
+  /** Give each computer player that the game is waiting for one move, after a short think. */
+  #wakeBots(room: Room): void {
+    if (!room.game) return stopBots(room);
+    // With nobody watching, the game waits for people to come back.
+    if (!room.members.some((m) => m.connection)) return;
+    for (const member of room.members) {
+      const { bot } = member;
+      if (!bot) continue;
+      const view = getView(room.game, member.id);
+      if (bot.step === view.step || !view.waitingOn.includes(member.id)) continue;
+      if (bot.timer) clearTimeout(bot.timer);
+      bot.step = view.step;
+      const [min, max] = this.#limits.botDelayMs;
+      bot.timer = setTimeout(() => this.#playBot(room, member), min + Math.random() * (max - min));
+    }
+  }
+
+  #playBot(room: Room, member: Member): void {
+    const bot = member.bot!;
+    bot.timer = null;
+    const thoughtOf = bot.step;
+    if (!room.game || !room.members.some((m) => m.connection)) {
+      bot.step = -1; // Think again when someone is back.
+      return;
+    }
+    const view = getView(room.game, member.id);
+    if (view.step !== thoughtOf) return;
+    const action = chooseAction(view);
+    const result = action && applyAction(room.game, member.id, action);
+    if (!result?.ok) {
+      console.error('A computer player had no valid move:', view.phase, action);
+      return;
+    }
+    room.game = result.state;
+    this.#broadcast(room);
   }
 
   #stateFor(room: Room, viewer: Member): RoomState {
@@ -369,8 +452,9 @@ export class Rooms {
       members: room.members.map((m) => ({
         id: m.id,
         name: m.name,
-        connected: m.connection !== null,
+        connected: isPresent(m),
         isHost: m.id === room.hostId,
+        isBot: m.bot !== null,
         face: m.face,
       })),
       seatRequests:
@@ -406,6 +490,20 @@ export class Rooms {
       for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
       if (!this.#rooms.has(code)) return code;
     }
+  }
+}
+
+/** Computer players are always there. */
+function isPresent(member: Member): boolean {
+  return member.bot !== null || member.connection !== null;
+}
+
+function stopBots(room: Room): void {
+  for (const { bot } of room.members) {
+    if (!bot) continue;
+    if (bot.timer) clearTimeout(bot.timer);
+    bot.timer = null;
+    bot.step = -1;
   }
 }
 

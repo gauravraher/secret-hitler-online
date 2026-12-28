@@ -86,6 +86,7 @@ export function createApp({ distDir, limits }: AppOptions): { server: Server; cl
   return {
     server,
     close() {
+      rooms.close();
       clearInterval(sweeper);
       clearInterval(heartbeat);
       for (const ws of sockets.clients) ws.close(1001);
@@ -150,6 +151,8 @@ function attach(ws: WebSocket, rooms: Rooms): void {
         if (!action) throw new RoomError('badMessage', 'That move could not be read.');
         return rooms.act(needSeat(), message.step, action);
       }
+      case 'addBot':
+        return rooms.addBot(needSeat());
       case 'kick':
         return rooms.kick(needSeat(), message.playerId);
       case 'leave':
