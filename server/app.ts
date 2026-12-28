@@ -106,11 +106,13 @@ function attach(ws: WebSocket, rooms: Rooms): void {
       // The seat is already gone or belongs to a newer connection.
       if (message.type === 'removed') seat = null;
     },
+    seated(newSeat) {
+      seat = newSeat;
+    },
   };
 
-  const takeSeat = (claim: () => Seat) => {
+  const needNoSeat = () => {
     if (seat) throw new RoomError('notAllowed', 'Leave your current room first.');
-    seat = claim();
   };
   const needSeat = (): Seat => {
     if (!seat) throw new RoomError('notInRoom', 'You are not in a room.');
@@ -126,11 +128,19 @@ function attach(ws: WebSocket, rooms: Rooms): void {
     }
     switch (message?.type) {
       case 'create':
-        return takeSeat(() => rooms.create(message.name, connection));
+        needNoSeat();
+        return rooms.create(message.name, connection);
       case 'join':
-        return takeSeat(() => rooms.join(message.code, message.name, connection));
+        needNoSeat();
+        return rooms.join(message.code, message.name, connection);
       case 'resume':
-        return takeSeat(() => rooms.resume(message.code, message.token, connection));
+        needNoSeat();
+        return rooms.resume(message.code, message.token, connection);
+      case 'askSeat':
+        needNoSeat();
+        return rooms.askSeat(message.code, message.playerId, connection);
+      case 'answerSeat':
+        return rooms.answerSeat(needSeat(), message.requestId, message.accept);
       case 'start':
         return rooms.start(needSeat());
       case 'action': {
@@ -179,6 +189,7 @@ function attach(ws: WebSocket, rooms: Rooms): void {
   ws.on('close', () => {
     if (seat) rooms.disconnect(seat, connection);
     seat = null;
+    rooms.forget(connection);
   });
 }
 
@@ -214,7 +225,7 @@ async function serve(distDir: string, req: IncomingMessage, res: ServerResponse)
   const inside = file.startsWith(normalize(distDir) + sep);
   let found = inside && !path.includes('\0') ? await stat(file).catch(() => null) : null;
   if (!found?.isFile()) {
-    // Room links such as /BCDFG are screens of the same page.
+    // Room links such as /room/BCDFG are screens of the same page.
     if (extname(path)) {
       res.writeHead(404, SECURITY_HEADERS).end();
       return;

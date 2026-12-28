@@ -11,6 +11,8 @@ export interface ConnectionState {
   room: RoomState | null;
   /** Something to tell the player. The id changes each time, even for the same text. */
   notice: { id: number; text: string } | null;
+  /** A started game whose absent players may include this person. */
+  openSeats: { code: string; seats: { id: string; name: string }[]; asked: boolean } | null;
   /** This seat was opened in another tab or on another device. */
   movedAway: boolean;
 }
@@ -40,7 +42,7 @@ export const store = {
 };
 
 export class GameConnection {
-  state: ConnectionState = { status: 'connecting', room: null, notice: null, movedAway: false };
+  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, movedAway: false };
   #seat: SavedSeat | null = store.get<SavedSeat>(SEAT_KEY);
   #socket: WebSocket | null = null;
   #queued: ClientMessage | null = null;
@@ -76,6 +78,10 @@ export class GameConnection {
     } else {
       this.#notify('You are offline. Reconnecting now.');
     }
+  }
+
+  closeOpenSeats(): void {
+    this.#set({ openSeats: null });
   }
 
   /** Use the seat here again after it was opened somewhere else. */
@@ -132,8 +138,16 @@ export class GameConnection {
       case 'joined':
         this.#saveSeat({ code: message.code, token: message.token });
         break;
+      case 'openSeats':
+        this.#set({ openSeats: { code: message.code, seats: message.seats, asked: false } });
+        break;
+      case 'seatAsked':
+        if (this.state.openSeats) {
+          this.#set({ openSeats: { ...this.state.openSeats, asked: true } });
+        }
+        break;
       case 'state':
-        this.#set({ room: message.room });
+        this.#set({ room: message.room, openSeats: null });
         break;
       case 'removed':
         if (message.reason === 'replaced') {
@@ -149,6 +163,7 @@ export class GameConnection {
           this.#saveSeat(null);
           this.#set({ room: null });
         }
+        if (message.code === 'seatRefused') this.#set({ openSeats: null });
         // The newer screen is already on its way, so there is nothing to explain.
         if (message.code !== 'stale') this.#notify(message.message);
         break;

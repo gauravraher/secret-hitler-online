@@ -14,6 +14,8 @@ import type { ErrorCode, RoomState, ServerMessage } from '../src/protocol.ts';
 
 export interface Connection {
   send(message: ServerMessage): void;
+  /** The connection now speaks for this seat. */
+  seated(seat: Seat): void;
 }
 
 interface Member {
@@ -24,11 +26,18 @@ interface Member {
   disconnectedAt: number | null;
 }
 
+interface PendingSeat {
+  id: string;
+  playerId: string;
+  connection: Connection;
+}
+
 interface Room {
   code: string;
   hostId: string;
   members: Member[];
   game: GameState | null;
+  seatRequests: PendingSeat[];
   lastActive: number;
 }
 
@@ -93,7 +102,7 @@ export class Rooms {
     return this.#rooms.size;
   }
 
-  create(rawName: unknown, connection: Connection): Seat {
+  create(rawName: unknown, connection: Connection): void {
     const name = cleanName(rawName);
     if (this.#rooms.size >= this.#limits.maxRooms) {
       throw new RoomError('serverFull', 'The site is full right now. Try again in a few minutes.');
@@ -103,17 +112,25 @@ export class Rooms {
       hostId: '',
       members: [],
       game: null,
+      seatRequests: [],
       lastActive: this.#now(),
     };
     this.#rooms.set(room.code, room);
-    return this.#addMember(room, name, connection);
+    this.#addMember(room, name, connection);
   }
 
-  join(rawCode: unknown, rawName: unknown, connection: Connection): Seat {
+  join(rawCode: unknown, rawName: unknown, connection: Connection): void {
     const room = this.#find(rawCode);
     const name = cleanName(rawName);
     if (room.game) {
-      throw new RoomError('gameInProgress', 'That game has already started.');
+      const seats = room.members
+        .filter((m) => !m.connection)
+        .map(({ id, name }) => ({ id, name }));
+      if (seats.length === 0) {
+        throw new RoomError('gameInProgress', 'That game has already started.');
+      }
+      connection.send({ type: 'openSeats', code: room.code, seats });
+      return;
     }
     if (room.members.length >= MAX_PLAYERS) {
       throw new RoomError('roomFull', `That room already has ${MAX_PLAYERS} players.`);
@@ -121,11 +138,11 @@ export class Rooms {
     if (room.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
       throw new RoomError('nameTaken', 'Someone in the room already has that name.');
     }
-    return this.#addMember(room, name, connection);
+    this.#addMember(room, name, connection);
   }
 
   /** Take back a seat after a dropped connection, a reload or a closed tab. */
-  resume(rawCode: unknown, token: unknown, connection: Connection): Seat {
+  resume(rawCode: unknown, token: unknown, connection: Connection): void {
     const room = this.#rooms.get(normalCode(rawCode));
     const member =
       typeof token === 'string' ? room?.members.find((m) => sameToken(m.token, token)) : undefined;
@@ -133,11 +150,54 @@ export class Rooms {
       throw new RoomError('sessionExpired', 'That room has closed or your seat was given up.');
     }
     const previous = member.connection;
-    member.connection = connection;
-    member.disconnectedAt = null;
     if (previous && previous !== connection) previous.send({ type: 'removed', reason: 'replaced' });
+    this.#sit(room, member, connection);
+  }
+
+  /** Ask the host for an absent player's seat, for someone who changed phone or browser. */
+  askSeat(rawCode: unknown, playerId: unknown, connection: Connection): void {
+    const room = this.#find(rawCode);
+    const member = room.members.find((m) => m.id === playerId);
+    if (!room.game || !member || member.connection) {
+      throw new RoomError('notAllowed', 'That seat is not free.');
+    }
+    room.seatRequests = room.seatRequests.filter((r) => r.connection !== connection);
+    if (room.seatRequests.length >= MAX_PLAYERS) {
+      throw new RoomError('notAllowed', 'Too many people are asking. Try again soon.');
+    }
+    room.seatRequests.push({ id: randomUUID(), playerId: member.id, connection });
+    connection.send({ type: 'seatAsked' });
     this.#broadcast(room);
-    return { code: room.code, playerId: member.id };
+  }
+
+  answerSeat(seat: Seat, requestId: unknown, accept: unknown): void {
+    const room = this.#hostRoom(seat);
+    const request = room.seatRequests.find((r) => r.id === requestId);
+    if (!request) throw new RoomError('notAllowed', 'That request has gone.');
+    const member = room.members.find((m) => m.id === request.playerId);
+    if (accept !== true || !member || member.connection) {
+      room.seatRequests = room.seatRequests.filter((r) => r !== request);
+      request.connection.send({
+        type: 'error',
+        code: 'seatRefused',
+        message: 'The host did not give you that seat.',
+      });
+      this.#broadcast(room);
+      return;
+    }
+    // A new token stops the old device from taking the seat back.
+    member.token = newToken();
+    this.#welcome(room, member, request.connection);
+    this.#sit(room, member, request.connection);
+  }
+
+  /** Forget the seat requests of a connection that closed. */
+  forget(connection: Connection): void {
+    for (const room of this.#rooms.values()) {
+      if (!room.seatRequests.some((r) => r.connection === connection)) continue;
+      room.seatRequests = room.seatRequests.filter((r) => r.connection !== connection);
+      this.#broadcast(room);
+    }
   }
 
   disconnect(seat: Seat, connection: Connection): void {
@@ -179,6 +239,14 @@ export class Rooms {
   backToLobby(seat: Seat): void {
     const room = this.#hostRoom(seat);
     room.game = null;
+    for (const r of room.seatRequests) {
+      r.connection.send({
+        type: 'error',
+        code: 'seatRefused',
+        message: 'That game has ended. You can join the room now.',
+      });
+    }
+    room.seatRequests = [];
     // Seats left empty during the game get a fresh grace period in the lobby.
     for (const m of room.members) if (m.disconnectedAt !== null) m.disconnectedAt = this.#now();
     this.#broadcast(room);
@@ -229,24 +297,47 @@ export class Rooms {
     }
   }
 
-  #addMember(room: Room, name: string, connection: Connection): Seat {
+  #addMember(room: Room, name: string, connection: Connection): void {
     const member: Member = {
       id: randomUUID(),
       name,
-      token: randomBytes(24).toString('base64url'),
-      connection,
+      token: newToken(),
+      connection: null,
       disconnectedAt: null,
     };
     room.members.push(member);
     room.hostId ||= member.id;
+    this.#welcome(room, member, connection);
+    this.#sit(room, member, connection);
+  }
+
+  #welcome(room: Room, member: Member, connection: Connection): void {
     connection.send({
       type: 'joined',
       code: room.code,
       playerId: member.id,
       token: member.token,
     });
+  }
+
+  #sit(room: Room, member: Member, connection: Connection): void {
+    member.connection = connection;
+    member.disconnectedAt = null;
+    connection.seated({ code: room.code, playerId: member.id });
+    // Anyone else asking for this seat is too late.
+    for (const r of room.seatRequests) {
+      if (r.playerId === member.id && r.connection !== connection) {
+        r.connection.send({
+          type: 'error',
+          code: 'seatRefused',
+          message: 'That player is back in their seat.',
+        });
+      }
+    }
+    room.seatRequests = room.seatRequests.filter(
+      (r) => r.playerId !== member.id && r.connection !== connection,
+    );
     this.#broadcast(room);
-    return { code: room.code, playerId: member.id };
   }
 
   #removeMember(room: Room, id: string): void {
@@ -278,6 +369,10 @@ export class Rooms {
         connected: m.connection !== null,
         isHost: m.id === room.hostId,
       })),
+      seatRequests:
+        viewer.id === room.hostId
+          ? room.seatRequests.map(({ id, playerId }) => ({ id, playerId }))
+          : [],
       game: room.game ? getView(room.game, viewer.id) : null,
     };
   }
@@ -312,4 +407,8 @@ export class Rooms {
 
 function normalCode(raw: unknown): string {
   return typeof raw === 'string' ? raw.slice(0, 40).toUpperCase().replace(/[^A-Z]/g, '') : '';
+}
+
+function newToken(): string {
+  return randomBytes(24).toString('base64url');
 }

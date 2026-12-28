@@ -15,10 +15,18 @@ export interface RoomMember {
   isHost: boolean;
 }
 
+export interface SeatRequest {
+  id: string;
+  /** The player whose seat is being asked for. */
+  playerId: string;
+}
+
 export interface RoomState {
   code: string;
   you: string;
   members: RoomMember[];
+  /** Only the host gets these: people asking to take back a seat on a new device. */
+  seatRequests: SeatRequest[];
   /** Null while the room is in the lobby. */
   game: GameView | null;
 }
@@ -27,6 +35,8 @@ export type ClientMessage =
   | { type: 'create'; name: string }
   | { type: 'join'; code: string; name: string }
   | { type: 'resume'; code: string; token: string }
+  | { type: 'askSeat'; code: string; playerId: string }
+  | { type: 'answerSeat'; requestId: string; accept: boolean }
   | { type: 'start' }
   | { type: 'action'; step: number; action: Action }
   | { type: 'kick'; playerId: string }
@@ -47,12 +57,16 @@ export type ErrorCode =
   | 'notInRoom'
   | 'stale'
   | 'notAllowed'
+  | 'seatRefused'
   | 'tooFast'
   | 'serverFull';
 
 export type ServerMessage =
   /** Sent once on create or join. The token lets this browser rejoin the same seat. */
   | { type: 'joined'; code: string; playerId: string; token: string }
+  /** The game has started, but these players are away. Someone may ask for their own seat back. */
+  | { type: 'openSeats'; code: string; seats: { id: string; name: string }[] }
+  | { type: 'seatAsked' }
   | { type: 'state'; room: RoomState }
   | { type: 'error'; code: ErrorCode; message: string }
   /** The player is no longer in the room and should not try to resume. */

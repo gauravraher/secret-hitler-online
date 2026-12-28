@@ -200,3 +200,42 @@ test('opening the seat elsewhere moves it there', async () => {
   await players[0]!.until((all) => all.find((m) => m.type === 'pong'));
   expect(players[0]!.room!.members[1]!.connected).toBe(true);
 });
+
+test('the host can give an absent player their seat back on a new device', async () => {
+  const { code, players } = await lobby(5);
+  players[0]!.send({ type: 'start' });
+  const before = await players[2]!.roomWhere((r) => r.game !== null);
+  const { token } = await players[2]!.joined();
+  players[2]!.ws.terminate();
+  await players[0]!.roomWhere((r) => !r.members[2]!.connected);
+
+  const phone = await connect();
+  phone.send({ type: 'join', code, name: 'Anything' });
+  const offer = await phone.until((all) => all.find((m) => m.type === 'openSeats'));
+  expect(offer.seats).toEqual([{ id: before.you, name: 'Player 3' }]);
+  phone.send({ type: 'askSeat', code, playerId: before.you });
+  const { seatRequests } = await players[0]!.roomWhere((r) => r.seatRequests.length === 1);
+  expect(players[1]!.room!.seatRequests).toEqual([]);
+  expect(phone.room).toBeUndefined();
+
+  players[1]!.send({ type: 'answerSeat', requestId: seatRequests[0]!.id, accept: true });
+  await players[1]!.error('notHost');
+  players[0]!.send({ type: 'answerSeat', requestId: seatRequests[0]!.id, accept: true });
+  const after = await phone.roomWhere((r) => r.members[2]!.connected);
+  expect(after.you).toBe(before.you);
+  expect(after.game).toEqual(before.game);
+  await players[0]!.roomWhere((r) => r.seatRequests.length === 0);
+
+  const old = await connect();
+  old.send({ type: 'resume', code, token });
+  await old.error('sessionExpired');
+});
+
+test('nobody can ask for the seat of a connected player', async () => {
+  const { code, players } = await lobby(5);
+  players[0]!.send({ type: 'start' });
+  const room = await players[0]!.roomWhere((r) => r.game !== null);
+  const stranger = await connect();
+  stranger.send({ type: 'askSeat', code, playerId: room.members[1]!.id });
+  await stranger.error('notAllowed');
+});
