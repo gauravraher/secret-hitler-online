@@ -8,8 +8,11 @@ import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import type { ServerMessage } from '../src/protocol.ts';
 import { parseAction } from './actions.ts';
+import { addressOf, DEFAULT_ADDRESS_LIMITS, RateLimiter } from './limits.ts';
+import type { AddressLimits } from './limits.ts';
 import { RoomError, Rooms } from './rooms.ts';
 import type { Connection, RoomLimits, Seat } from './rooms.ts';
+import { Sealer } from './seal.ts';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -20,34 +23,61 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
   '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
   '.txt': 'text/plain; charset=utf-8',
 };
 
 const SECURITY_HEADERS = {
   'Content-Security-Policy':
     "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
-    "connect-src 'self' ws: wss:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; " +
+    "frame-ancestors 'none'",
+  'Strict-Transport-Security': 'max-age=31536000',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
   'X-Content-Type-Options': 'nosniff',
   // Room codes are in the address, so never pass it to other sites.
   'Referrer-Policy': 'no-referrer',
 };
 
 const MAX_MESSAGE_BYTES = 4096;
+/** Only the first message may be this long, because it can carry a room backup. */
+const MAX_FIRST_MESSAGE_BYTES = 128 * 1024;
+/** A phone that stops reading must not make the server hold data for it without end. */
+const MAX_UNSENT_BYTES = 1024 * 1024;
 const MAX_CONNECTIONS = 2000;
 /** Each connection may send this many messages in a burst, refilled every second. */
 const BURST = 20;
 const REFILL_PER_SECOND = 5;
+/** Connections that keep sending after this many refusals are closed. */
+const MAX_REFUSALS = 50;
 const SWEEP_MS = 10_000;
 const HEARTBEAT_MS = 30_000;
 
 export interface AppOptions {
   distDir: string;
   limits?: Partial<RoomLimits>;
+  addressLimits?: Partial<AddressLimits>;
+  /** Trust the address header set by the hosting proxy. */
+  trustProxy?: boolean;
+  /** Keeps games alive across restarts. Must stay the same between runs. */
+  backupSecret?: string;
 }
 
-export function createApp({ distDir, limits }: AppOptions): { server: Server; close(): void } {
-  const rooms = new Rooms(limits);
+interface Guard {
+  mayCreate(): boolean;
+  created(): void;
+  mayTryCode(): boolean;
+  failedCode(): void;
+}
+
+export function createApp(options: AppOptions): { server: Server; close(): void } {
+  const { distDir, trustProxy = false } = options;
+  const rooms = new Rooms(options.limits, new Sealer(options.backupSecret));
+  const perAddress = { ...DEFAULT_ADDRESS_LIMITS, ...options.addressLimits };
+  const newConnections = new RateLimiter(perAddress.newConnections);
+  const newRooms = new RateLimiter(perAddress.newRooms);
+  const failedJoins = new RateLimiter(perAddress.failedJoins);
+  const open = new Map<string, number>();
   const server = createServer((req, res) => {
     serve(distDir, req, res).catch((error: unknown) => {
       console.error('Request failed:', error);
@@ -56,7 +86,7 @@ export function createApp({ distDir, limits }: AppOptions): { server: Server; cl
     });
   });
 
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FIRST_MESSAGE_BYTES });
   const waiting = new WeakSet<WebSocket>();
   server.on('upgrade', (req, socket, head) => {
     const path = (req.url ?? '').split('?')[0];
@@ -64,13 +94,37 @@ export function createApp({ distDir, limits }: AppOptions): { server: Server; cl
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
+    const address = addressOf(req, trustProxy);
+    if ((open.get(address) ?? 0) >= perAddress.connections || newConnections.isOver(address)) {
+      socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    newConnections.add(address);
     sockets.handleUpgrade(req, socket, head, (ws) => {
+      open.set(address, (open.get(address) ?? 0) + 1);
+      ws.on('close', () => {
+        const left = (open.get(address) ?? 1) - 1;
+        if (left > 0) open.set(address, left);
+        else open.delete(address);
+      });
       ws.on('pong', () => waiting.delete(ws));
-      attach(ws, rooms);
+      attach(ws, rooms, {
+        mayCreate: () => !newRooms.isOver(address),
+        created: () => newRooms.add(address),
+        mayTryCode: () => !failedJoins.isOver(address),
+        failedCode: () => failedJoins.add(address),
+      });
     });
   });
 
-  const sweeper = setInterval(() => rooms.sweep(), SWEEP_MS);
+  const sweeper = setInterval(() => {
+    try {
+      rooms.sweep();
+    } catch (error) {
+      console.error('Sweep failed:', error);
+    }
+    for (const limiter of [newConnections, newRooms, failedJoins]) limiter.sweep();
+  }, SWEEP_MS);
   // Phones often vanish without closing the socket, so drop any that miss a heartbeat.
   const heartbeat = setInterval(() => {
     for (const ws of sockets.clients) {
@@ -96,13 +150,16 @@ export function createApp({ distDir, limits }: AppOptions): { server: Server; cl
   };
 }
 
-function attach(ws: WebSocket, rooms: Rooms): void {
+function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
   let seat: Seat | null = null;
   let tokens = BURST;
   let refilledAt = Date.now();
+  let refusals = 0;
+  let isFirst = true;
 
   const connection: Connection = {
     send(message: ServerMessage) {
+      if (ws.bufferedAmount > MAX_UNSENT_BYTES) ws.terminate();
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
       // The seat is already gone or belongs to a newer connection.
       if (message.type === 'removed') seat = null;
@@ -120,6 +177,20 @@ function attach(ws: WebSocket, rooms: Rooms): void {
     return seat;
   };
 
+  /** Joining by code and asking for a seat both show whether a room exists. */
+  const tryCode = (attempt: () => void) => {
+    needNoSeat();
+    if (!guard.mayTryCode()) {
+      throw new RoomError('tooFast', 'Too many tries. Wait a minute and try again.');
+    }
+    try {
+      attempt();
+    } catch (error) {
+      if (error instanceof RoomError && error.code === 'noRoom') guard.failedCode();
+      throw error;
+    }
+  };
+
   const handle = (raw: string) => {
     let message: Record<string, unknown>;
     try {
@@ -130,16 +201,19 @@ function attach(ws: WebSocket, rooms: Rooms): void {
     switch (message?.type) {
       case 'create':
         needNoSeat();
-        return rooms.create(message.name, message.face, connection);
+        if (!guard.mayCreate()) {
+          throw new RoomError('tooFast', 'You have made many rooms. Try again in a few minutes.');
+        }
+        rooms.create(message.name, message.face, connection);
+        return guard.created();
       case 'join':
-        needNoSeat();
-        return rooms.join(message.code, message.name, message.face, connection);
+        return tryCode(() => rooms.join(message.code, message.name, message.face, connection));
       case 'resume':
+        // Gives nothing away: a wrong token and a missing room get the same answer.
         needNoSeat();
-        return rooms.resume(message.code, message.token, connection);
+        return rooms.resume(message.code, message.token, message.backup, connection);
       case 'askSeat':
-        needNoSeat();
-        return rooms.askSeat(message.code, message.playerId, connection);
+        return tryCode(() => rooms.askSeat(message.code, message.playerId, connection));
       case 'cancelAsk':
         return rooms.forget(connection);
       case 'answerSeat':
@@ -166,11 +240,18 @@ function attach(ws: WebSocket, rooms: Rooms): void {
     }
   };
 
-  ws.on('message', (data) => {
+  ws.on('message', (data, isBinary) => {
+    const size = Array.isArray(data) ? Infinity : data.byteLength;
+    if (isBinary || size > (isFirst ? MAX_FIRST_MESSAGE_BYTES : MAX_MESSAGE_BYTES)) {
+      ws.close(1009);
+      return;
+    }
+    isFirst = false;
     const now = Date.now();
     tokens = Math.min(BURST, tokens + ((now - refilledAt) / 1000) * REFILL_PER_SECOND);
     refilledAt = now;
     if (tokens < 1) {
+      if (++refusals > MAX_REFUSALS) return ws.terminate();
       connection.send({ type: 'error', code: 'tooFast', message: 'Slow down a little.' });
       return;
     }

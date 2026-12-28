@@ -12,6 +12,7 @@ import {
   MIN_PLAYERS,
 } from '../src/protocol.ts';
 import { chooseAction } from './botBrain.ts';
+import type { Sealer } from './seal.ts';
 import type { ErrorCode, RoomState, ServerMessage } from '../src/protocol.ts';
 
 export interface Connection {
@@ -45,11 +46,28 @@ interface PendingSeat {
 
 interface Room {
   code: string;
+  /** Tells this room apart from a later one with the same code. */
+  id: string;
+  /** Goes up with every change. */
+  revision: number;
+  /** Brought back from a backup, and unchanged since. */
+  justRestored: boolean;
   hostId: string;
   members: Member[];
   game: GameState | null;
   seatRequests: PendingSeat[];
   lastActive: number;
+}
+
+/** What a sealed backup holds. */
+interface Backup {
+  savedAt: number;
+  code: string;
+  id: string;
+  revision: number;
+  hostId: string;
+  members: { id: string; name: string; face: number; token: string; bot: boolean }[];
+  game: GameState | null;
 }
 
 export interface Seat {
@@ -71,8 +89,10 @@ export interface RoomLimits {
   lobbyGraceMs: number;
   /** Someone else becomes host after the host has been away this long. */
   hostGraceMs: number;
-  /** A room is deleted after this long with nobody connected. */
+  /** A room is deleted after this long with nobody connected. Shorter if no game is on. */
   emptyRoomMs: number;
+  emptyLobbyMs: number;
+  backupMaxAgeMs: number;
   /** Computer players wait between these two times, so people can follow the game. */
   botDelayMs: [number, number];
 }
@@ -87,17 +107,27 @@ const DEFAULT_LIMITS: RoomLimits = {
   lobbyGraceMs: 2 * 60_000,
   hostGraceMs: 30_000,
   emptyRoomMs: 60 * 60_000,
+  emptyLobbyMs: 10 * 60_000,
+  backupMaxAgeMs: 2 * 60 * 60_000,
   botDelayMs: [2000, 5000],
 };
 
 export function cleanName(raw: unknown): string {
   if (typeof raw !== 'string') throw new RoomError('badName', 'Enter a name.');
-  // Control and invisible formatting characters could make two names look the same.
-  const name = raw.normalize('NFKC').replace(/[\p{C}\s]+/gu, ' ').trim();
+  const name = raw
+    .slice(0, 200)
+    .normalize('NFKC')
+    // Control and invisible formatting characters could make two names look the same.
+    .replace(/[\p{C}\s]+/gu, ' ')
+    // Long stacks of accents would spill over the rest of the screen.
+    .replace(/(\p{M}{2})\p{M}+/gu, '$1')
+    .trim();
   if (!name) throw new RoomError('badName', 'Enter a name.');
   if ([...name].length > MAX_NAME_LENGTH) {
     throw new RoomError('badName', `Use at most ${MAX_NAME_LENGTH} characters for your name.`);
   }
+  // The screens call each player "You" on their own phone.
+  if (name.toLowerCase() === 'you') throw new RoomError('badName', 'Pick another name.');
   return name;
 }
 
@@ -110,9 +140,15 @@ function sameToken(a: string, b: string): boolean {
 export class Rooms {
   readonly #rooms = new Map<string, Room>();
   readonly #limits: RoomLimits;
+  readonly #sealer: Sealer | null;
   readonly #now: () => number;
 
-  constructor(limits: Partial<RoomLimits> = {}, now: () => number = Date.now) {
+  constructor(
+    limits: Partial<RoomLimits> = {},
+    sealer: Sealer | null = null,
+    now: () => number = Date.now,
+  ) {
+    this.#sealer = sealer;
     this.#limits = { ...DEFAULT_LIMITS, ...limits };
     this.#now = now;
   }
@@ -128,6 +164,9 @@ export class Rooms {
     }
     const room: Room = {
       code: this.#newCode(),
+      id: randomUUID(),
+      revision: 0,
+      justRestored: false,
       hostId: '',
       members: [],
       game: null,
@@ -174,11 +213,12 @@ export class Rooms {
     const member = this.#newMember(room, names[randomInt(names.length)]!, null);
     member.bot = { step: -1, timer: null };
     room.members.push(member);
-    this.#broadcast(room);
+    this.#changed(room);
   }
 
   /** Take back a seat after a dropped connection, a reload or a closed tab. */
-  resume(rawCode: unknown, token: unknown, connection: Connection): void {
+  resume(rawCode: unknown, token: unknown, backup: unknown, connection: Connection): void {
+    this.#restore(normalCode(rawCode), backup);
     const room = this.#rooms.get(normalCode(rawCode));
     const member =
       typeof token === 'string' ? room?.members.find((m) => sameToken(m.token, token)) : undefined;
@@ -225,6 +265,14 @@ export class Rooms {
     member.token = newToken();
     this.#welcome(room, member, request.connection);
     this.#sit(room, member, request.connection);
+    this.#changed(room);
+    // The host could use this to look at someone's role, so everyone is told.
+    for (const m of room.members) {
+      m.connection?.send({
+        type: 'notice',
+        message: `The host moved ${member.name}’s seat to a new device.`,
+      });
+    }
   }
 
   /** Forget the seat requests of a connection that closed or changed its mind. */
@@ -256,7 +304,7 @@ export class Rooms {
       players: room.members.map(({ id, name }) => ({ id, name })),
       seed: randomBytes(16).toString('hex'),
     });
-    this.#broadcast(room);
+    this.#changed(room);
   }
 
   act(seat: Seat, step: unknown, action: Action): void {
@@ -268,7 +316,7 @@ export class Rooms {
     const result = applyAction(room.game, member.id, action);
     if (!result.ok) throw new RoomError('notAllowed', result.error.message);
     room.game = result.state;
-    this.#broadcast(room);
+    this.#changed(room);
   }
 
   /** The host can do this at any time, so a player who never returns cannot trap the others. */
@@ -285,7 +333,7 @@ export class Rooms {
     room.seatRequests = [];
     // Seats left empty during the game get a fresh grace period in the lobby.
     for (const m of room.members) if (m.disconnectedAt !== null) m.disconnectedAt = this.#now();
-    this.#broadcast(room);
+    this.#changed(room);
   }
 
   kick(seat: Seat, playerId: unknown): void {
@@ -317,7 +365,8 @@ export class Rooms {
     const now = this.#now();
     for (const room of [...this.#rooms.values()]) {
       if (room.members.some((m) => m.connection)) room.lastActive = now;
-      if (now - room.lastActive > this.#limits.emptyRoomMs) {
+      const keepFor = room.game ? this.#limits.emptyRoomMs : this.#limits.emptyLobbyMs;
+      if (now - room.lastActive > keepFor) {
         stopBots(room);
         this.#rooms.delete(room.code);
         continue;
@@ -328,7 +377,7 @@ export class Rooms {
       const host = room.members.find((m) => m.id === room.hostId);
       if (host?.disconnectedAt != null && now - host.disconnectedAt > this.#limits.hostGraceMs) {
         room.hostId = connected.id;
-        this.#broadcast(room);
+        this.#changed(room);
       }
       if (room.game) continue;
       const gone = room.members.filter(
@@ -344,6 +393,7 @@ export class Rooms {
     room.hostId ||= member.id;
     this.#welcome(room, member, connection);
     this.#sit(room, member, connection);
+    this.#changed(room);
   }
 
   #newMember(room: Room, name: string, face: unknown): Member {
@@ -397,6 +447,64 @@ export class Rooms {
     if (room.hostId === id) {
       room.hostId = (room.members.find((m) => m.connection) ?? room.members.find((m) => !m.bot)!).id;
     }
+    this.#changed(room);
+  }
+
+  /** Rebuild a room this server has lost, from the copy a player kept. */
+  #restore(code: string, sealed: unknown): void {
+    if (!this.#sealer || sealed === undefined) return;
+    const current = this.#rooms.get(code);
+    if (current && !current.justRestored) return;
+    const backup = this.#sealer.open(sealed) as Backup | null;
+    if (!backup || backup.code !== code) return;
+    if (this.#now() - backup.savedAt > this.#limits.backupMaxAgeMs) return;
+    // Someone may have come back first with an older copy. Take the newer one if nobody has moved.
+    if (current && (current.id !== backup.id || current.revision >= backup.revision)) return;
+    if (!current && this.#rooms.size >= this.#limits.maxRooms) return;
+    const connections = new Map(current?.members.map((m) => [m.id, m.connection]));
+    if (current) stopBots(current);
+    const now = this.#now();
+    this.#rooms.set(code, {
+      code,
+      id: backup.id,
+      revision: backup.revision,
+      justRestored: true,
+      hostId: backup.hostId,
+      members: backup.members.map((m) => ({
+        ...m,
+        connection: connections.get(m.id) ?? null,
+        disconnectedAt: connections.get(m.id) || m.bot ? null : now,
+        bot: m.bot ? { step: -1, timer: null } : null,
+      })),
+      game: backup.game,
+      seatRequests: current?.seatRequests ?? [],
+      lastActive: now,
+    });
+  }
+
+  /** Something that must survive a restart has changed. */
+  #changed(room: Room): void {
+    room.revision += 1;
+    room.justRestored = false;
+    if (this.#sealer) {
+      const backup: Backup = {
+        savedAt: this.#now(),
+        code: room.code,
+        id: room.id,
+        revision: room.revision,
+        hostId: room.hostId,
+        members: room.members.map(({ id, name, face, token, bot }) => ({
+          id,
+          name,
+          face,
+          token,
+          bot: bot !== null,
+        })),
+        game: room.game,
+      };
+      const sealed = this.#sealer.seal(backup);
+      for (const m of room.members) m.connection?.send({ type: 'backup', sealed });
+    }
     this.#broadcast(room);
   }
 
@@ -435,14 +543,21 @@ export class Rooms {
     }
     const view = getView(room.game, member.id);
     if (view.step !== thoughtOf) return;
-    const action = chooseAction(view);
-    const result = action && applyAction(room.game, member.id, action);
+    // This runs on a timer, where an error would stop the whole server.
+    let action = null;
+    let result = null;
+    try {
+      action = chooseAction(view);
+      result = action && applyAction(room.game, member.id, action);
+    } catch (error) {
+      console.error('A computer player failed:', error);
+    }
     if (!result?.ok) {
       console.error('A computer player had no valid move:', view.phase, action);
       return;
     }
     room.game = result.state;
-    this.#broadcast(room);
+    this.#changed(room);
   }
 
   #stateFor(room: Room, viewer: Member): RoomState {

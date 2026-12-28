@@ -40,5 +40,6 @@ This project is non-commercial and shared under the same licence; see `LICENSE`.
 
 `render.yaml` describes the site for [Render](https://render.com). Any host that runs Node 22
 and allows WebSockets also works: build with `npm ci --include=dev && npm run build`, run
-`npm start`, and set `PORT`. Run a single copy, because rooms live in memory. A restart ends
-the games in progress.
+`npm start`, and set `PORT`. Run a single copy, because rooms live in memory. Set
+`BACKUP_SECRET` to a long random value and games survive a restart: each player's browser keeps an
+encrypted copy of the room that only the server can open. Without it, a restart ends them.

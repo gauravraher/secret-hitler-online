@@ -46,7 +46,7 @@ export interface RoomState {
 export type ClientMessage =
   | { type: 'create'; name: string; face?: number }
   | { type: 'join'; code: string; name: string; face?: number }
-  | { type: 'resume'; code: string; token: string }
+  | { type: 'resume'; code: string; token: string; backup?: string }
   | { type: 'askSeat'; code: string; playerId: string }
   | { type: 'cancelAsk' }
   | { type: 'answerSeat'; requestId: string; accept: boolean }
@@ -82,6 +82,9 @@ export type ServerMessage =
   /** The game has started, but these players are away. Someone may ask for their own seat back. */
   | { type: 'openSeats'; code: string; seats: OpenSeat[] }
   | { type: 'seatAsked' }
+  /** A sealed copy of the room for the browser to keep, in case the server restarts. */
+  | { type: 'backup'; sealed: string }
+  | { type: 'notice'; message: string }
   | { type: 'state'; room: RoomState }
   | { type: 'error'; code: ErrorCode; message: string }
   /** The player is no longer in the room and should not try to resume. */
