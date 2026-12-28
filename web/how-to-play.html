@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>How to play Weasels in Ties: easy rules</title>
+    <meta name="description" content="Learn Weasels in Ties in a few minutes. Simple rules, roles, powers and tips for a hidden-role game for 5 to 10 players." />
+    <meta name="theme-color" content="#120D1B" />
+    <meta name="color-scheme" content="dark" />
+    <meta property="og:title" content="How to play Weasels in Ties" />
+    <meta property="og:description" content="Easy rules for a hidden-role game for 5 to 10 players." />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script type="module" src="/src/page.ts"></script>
+  </head>
+  <body>
+    <main class="pg read">
+      <a class="back" href="/">Weasels in Ties</a>
+      <h1>How to play</h1>
+      <p class="lead">
+        Everyone gets a secret team. The Liberals try to work out who is lying. The Fascists try not
+        to get caught. You talk, you vote, and you decide who to trust.
+      </p>
+
+      <div class="box">
+        <h2 class="h3">The short version</h2>
+        <ul>
+          <li>Each round, the table votes for two leaders: a President and a Chancellor.</li>
+          <li>The two leaders pass one policy card. It is either Liberal or Fascist.</li>
+          <li>Liberals want Liberal cards. Fascists want Fascist cards, but pretend they don’t.</li>
+          <li>One player is secretly Hitler. Liberals must never make that player Chancellor late in the game.</li>
+        </ul>
+      </div>
+
+      <nav aria-label="On this page">
+        <ul class="contents">
+          <li><a href="#start">Start a game</a></li>
+          <li><a href="#teams">Teams</a></li>
+          <li><a href="#win">How to win</a></li>
+          <li><a href="#round">A round</a></li>
+          <li><a href="#powers">Powers</a></li>
+          <li><a href="#tips">Tips</a></li>
+          <li><a href="#questions">Questions</a></li>
+        </ul>
+      </nav>
+
+      <h2 id="start">Start a game</h2>
+      <ol class="steps">
+        <li>
+          <h3>Make a room</h3>
+          <p>Tap <b>Create a room</b> and type your name. You are now the host.</p>
+        </li>
+        <li>
+          <h3>Bring your friends</h3>
+          <p>Send them the link, or read out the room code. They type a name and they are in.</p>
+        </li>
+        <li>
+          <h3>Fill the seats</h3>
+          <p>
+            You need 5 to 10 players. If you are short, the host can tap
+            <b>Add a computer player</b>.
+          </p>
+        </li>
+        <li>
+          <h3>Make sure you can talk</h3>
+          <p>
+            Talking is most of the game, and the site has no chat. Sit together, or start a group
+            call. Everyone uses their own phone or computer.
+          </p>
+        </li>
+      </ol>
+
+      <h2 id="teams">The two teams</h2>
+      <p>When the game starts, your screen shows your secret role. Don’t let anyone see it.</p>
+      <ul class="roles">
+        <li>
+          <span class="rule-icon L"><svg width="38" height="38" viewBox="0 0 80 80" aria-hidden="true"><use href="#cs-lib" /></svg></span>
+          <div>
+            <h3>Liberals</h3>
+            <p>The bigger team. They don’t know who anyone else is.</p>
+          </div>
+        </li>
+        <li>
+          <span class="rule-icon F"><svg width="38" height="38" viewBox="0 0 80 80" aria-hidden="true"><use href="#cs-fas" /></svg></span>
+          <div>
+            <h3>Fascists</h3>
+            <p>The smaller team. They know each other, and they know who Hitler is.</p>
+          </div>
+        </li>
+        <li>
+          <span class="rule-icon key"><svg width="40" height="40" viewBox="0 0 80 80" aria-hidden="true"><use href="#cs-key" /></svg></span>
+          <div>
+            <h3>Hitler</h3>
+            <p>
+              One player on the Fascist team. With 5 or 6 players, Hitler knows who the other Fascist
+              is. With 7 or more, Hitler doesn’t know.
+            </p>
+          </div>
+        </li>
+      </ul>
+      <table>
+        <caption>How many of each are in the game</caption>
+        <thead>
+          <tr><th scope="col">Players</th><th scope="col">Liberals</th><th scope="col">Fascists</th><th scope="col">Hitler</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">5</th><td>3</td><td>1</td><td>1</td></tr>
+          <tr><th scope="row">6</th><td>4</td><td>1</td><td>1</td></tr>
+          <tr><th scope="row">7</th><td>4</td><td>2</td><td>1</td></tr>
+          <tr><th scope="row">8</th><td>5</td><td>2</td><td>1</td></tr>
+          <tr><th scope="row">9</th><td>5</td><td>3</td><td>1</td></tr>
+          <tr><th scope="row">10</th><td>6</td><td>3</td><td>1</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="win">How to win</h2>
+      <div class="pair">
+        <div class="box L">
+          <h3>Liberals win if</h3>
+          <ul>
+            <li>5 Liberal policies are passed, or</li>
+            <li>Hitler is executed.</li>
+          </ul>
+        </div>
+        <div class="box F">
+          <h3>Fascists win if</h3>
+          <ul>
+            <li>6 Fascist policies are passed, or</li>
+            <li>Hitler is voted in as Chancellor after 3 Fascist policies.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h2 id="round">What happens in a round</h2>
+      <ol class="steps">
+        <li>
+          <h3>The President picks a Chancellor</h3>
+          <p>
+            The job of President moves around the table, one player at a time. The President picks
+            another player to be Chancellor.
+          </p>
+        </li>
+        <li>
+          <h3>Everyone votes</h3>
+          <p>
+            Talk first, then vote yes or no. The two leaders vote too. More than half must say yes, so
+            a tie fails. Afterwards everyone can see how each player voted.
+          </p>
+        </li>
+        <li>
+          <h3>The leaders pass a policy</h3>
+          <p>
+            The President secretly gets 3 cards, throws 1 away and passes 2 on. The Chancellor throws
+            1 away and passes the last one. Only that last card is shown to everyone.
+          </p>
+        </li>
+        <li>
+          <h3>Everyone argues about it</h3>
+          <p>
+            Was it bad luck, or did someone lie? The deck starts with 11 Fascist cards and only 6
+            Liberal ones, so honest leaders sometimes have no choice.
+          </p>
+        </li>
+      </ol>
+
+      <div class="box">
+        <h3>If the vote fails</h3>
+        <p>
+          Nothing is passed and the next player becomes President. If 3 votes fail in a row, the top
+          card of the deck is passed without anyone choosing it.
+        </p>
+      </div>
+      <div class="box">
+        <h3>Who can’t be Chancellor</h3>
+        <p>
+          The last two leaders who were voted in can’t be the next Chancellor. When only 5 players
+          are left, or fewer, this stops only the last Chancellor. The site shows you who you can pick.
+        </p>
+      </div>
+      <div class="box">
+        <h3>An example</h3>
+        <p>
+          Maya is President and picks Leo. The vote passes. Maya gets two Fascist cards and one
+          Liberal card. She throws away a Fascist card and passes the other two to Leo. Leo passes the
+          Fascist card and says, “Maya gave me two Fascist cards.” Maya says that isn’t true. One of
+          them is lying, and the table has to decide who.
+        </p>
+      </div>
+
+      <h2 id="powers">Special powers</h2>
+      <p>
+        Some Fascist policies give the President a one-time power. The President must use it before the
+        next round.
+      </p>
+      <dl class="powers">
+        <div class="box"><dt>Investigate</dt><dd>See which team one player is on. For Hitler it only says Fascist.</dd></div>
+        <div class="box"><dt>Special election</dt><dd>Choose who will be President next.</dd></div>
+        <div class="box"><dt>Peek</dt><dd>Look at the next 3 cards in the deck.</dd></div>
+        <div class="box"><dt>Execution</dt><dd>Remove one player from the game. If it is Hitler, the Liberals win at once.</dd></div>
+      </dl>
+      <table>
+        <caption>Which Fascist policy gives which power</caption>
+        <thead>
+          <tr><th scope="col">Policy</th><th scope="col">5–6 players</th><th scope="col">7–8 players</th><th scope="col">9–10 players</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">1st</th><td>None</td><td>None</td><td>Investigate</td></tr>
+          <tr><th scope="row">2nd</th><td>None</td><td>Investigate</td><td>Investigate</td></tr>
+          <tr><th scope="row">3rd</th><td>Peek</td><td>Special election</td><td>Special election</td></tr>
+          <tr><th scope="row">4th</th><td>Execution</td><td>Execution</td><td>Execution</td></tr>
+          <tr><th scope="row">5th</th><td>Execution</td><td>Execution</td><td>Execution</td></tr>
+        </tbody>
+      </table>
+      <div class="box">
+        <h3>The veto</h3>
+        <p>
+          After 5 Fascist policies, the Chancellor can ask to throw away both cards. If the President
+          agrees, nothing is passed and it counts as a failed vote. If not, the Chancellor must pass one.
+        </p>
+      </div>
+
+      <h2 id="tips">Tips for your first game</h2>
+      <h3>If you are a Liberal</h3>
+      <ul>
+        <li>Say what cards you saw, straight away. Then ask the other leader to do the same.</li>
+        <li>Look at who votes yes for leaders that pass Fascist cards.</li>
+        <li>After 3 Fascist policies, be very careful about who you make Chancellor.</li>
+      </ul>
+      <h3>If you are a Fascist</h3>
+      <ul>
+        <li>Act like a worried Liberal. You can pass a Liberal card early to earn trust.</li>
+        <li>Blame bad luck, or the other leader.</li>
+        <li>Help Hitler look innocent, but don’t make it obvious.</li>
+      </ul>
+      <h3>If you are Hitler</h3>
+      <ul>
+        <li>Play like the most honest Liberal at the table. You want people to trust you.</li>
+        <li>Let your team do the risky work.</li>
+      </ul>
+
+      <h2 id="questions">Questions</h2>
+      <details><summary>Am I allowed to lie?</summary><p>Yes. You can lie about your role, your cards and what a power showed you. Just don’t show anyone your screen.</p></details>
+      <details><summary>Can the two leaders talk while they choose cards?</summary><p>No. The President and Chancellor stay quiet about the cards until the policy is passed.</p></details>
+      <details><summary>What happens if I am executed?</summary><p>You are out, and you must not talk about the game or show your role. You can keep watching, and you still win if your team wins.</p></details>
+      <details><summary>What if my phone locks or I lose my connection?</summary><p>Open the same link again in the same browser. You get your seat back. If you changed phone, open the link, pick your seat and the host can let you in.</p></details>
+      <details><summary>How long does a game take?</summary><p>With people, often 30 to 45 minutes, because of the talking. A game against computer players is much quicker.</p></details>
+      <details><summary>Can I play alone?</summary><p>Yes. Create a room and add 4 or more computer players. They vote and pass cards, but they don’t talk.</p></details>
+      <details><summary>What does it cost?</summary><p>Nothing. There is no account, no payment and nothing to install.</p></details>
+
+      <a class="b" href="/">Play now</a>
+      <p class="m credit">
+        An unofficial adaptation of <a href="https://www.secrethitler.com">Secret Hitler</a> by Goat,
+        Wolf, &amp; Cabbage, used under
+        <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. Changed for
+        online play, with new art and wording. <a href="/privacy">Privacy</a>
+      </p>
+    </main>
+  </body>
+</html>

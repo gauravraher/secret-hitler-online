@@ -1,4 +1,4 @@
-/* Closed Session. Colours, type and shapes come from the design thread. */
+/* Weasels in Ties. Colours, type and shapes come from the design thread. */
 :root {
   color-scheme: dark;
   --bg: #1b1526;
@@ -225,8 +225,11 @@ button {
   font-weight: 600;
   color: var(--mute);
 }
-.t.flush {
-  padding-left: 0;
+.guide-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
 }
 @media (hover: hover) {
   .t:hover {

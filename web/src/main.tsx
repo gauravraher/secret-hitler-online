@@ -12,8 +12,7 @@ import { GameConnection, store } from './connection.ts';
 import type { ConnectionState } from './connection.ts';
 import { Game } from './game.tsx';
 import { AskForSeat, CreateRoom, Home, JoinRoom, Lobby } from './lobby.tsx';
-import { RulesSheet } from './sheets.tsx';
-import sprite from './sprite.svg?raw';
+import { addSprite } from './sprite.ts';
 import { Face } from './ui.tsx';
 
 type Page = 'home' | 'create' | 'join';
@@ -29,7 +28,6 @@ function App() {
   const [state, setState] = useState(connection.state);
   const [page, setPage] = useState<Page>(invitedTo ? 'join' : 'home');
   const [invite, setInvite] = useState(invitedTo);
-  const [rules, setRules] = useState(false);
   const { room, notice } = state;
 
   useEffect(() => {
@@ -92,9 +90,7 @@ function App() {
       />
     );
   } else {
-    screen = (
-      <Home onCreate={() => setPage('create')} onJoin={() => setPage('join')} onRules={() => setRules(true)} />
-    );
+    screen = <Home onCreate={() => setPage('create')} onJoin={() => setPage('join')} />;
   }
 
   return (
@@ -113,7 +109,6 @@ function App() {
           </button>
         </div>
       )}
-      {rules && <RulesSheet onClose={() => setRules(false)} />}
     </>
   );
 }
@@ -159,8 +154,5 @@ function useWakeLock(on: boolean): void {
   }, [on]);
 }
 
-const symbols = document.createElement('div');
-symbols.hidden = true;
-symbols.innerHTML = sprite;
-document.body.prepend(symbols);
+addSprite();
 render(<App />, document.getElementById('app')!);

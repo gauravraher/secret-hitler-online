@@ -1,5 +1,12 @@
-import { expect, test } from 'vitest';
+import { once } from 'node:events';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+import { createApp } from '../server/app.ts';
+import type { AppOptions } from '../server/app.ts';
 import { addressOf, RateLimiter } from '../server/limits.ts';
 import { cleanName } from '../server/rooms.ts';
 import { Sealer } from '../server/seal.ts';
@@ -53,4 +60,39 @@ test('a sealed copy cannot be read, changed or opened with another key', () => {
     expect(sealer.open(changed.toString('base64url'))).toBeNull();
   }
   for (const junk of ['', 'x', null, 5, {}, 'A'.repeat(5000)]) expect(sealer.open(junk)).toBeNull();
+});
+
+test('search engines find the public pages, and never a room', async () => {
+  const distDir = await mkdtemp(join(tmpdir(), 'site-'));
+  for (const name of ['index', 'how-to-play', 'privacy']) {
+    await writeFile(join(distDir, `${name}.html`), name);
+  }
+  const start = async (options: Partial<AppOptions>) => {
+    const app = createApp({ distDir, siteUrl: 'https://game.example', ...options });
+    app.server.listen(0);
+    await once(app.server, 'listening');
+    const base = `http://localhost:${(app.server.address() as AddressInfo).port}`;
+    return { app, get: (path: string) => fetch(base + path, { redirect: 'manual' }) };
+  };
+
+  const { app, get } = await start({});
+  const guide = await get('/how-to-play');
+  expect(await guide.text()).toBe('how-to-play');
+  expect(guide.headers.get('link')).toBe('<https://game.example/how-to-play>; rel="canonical"');
+  expect(guide.headers.get('x-robots-tag')).toBeNull();
+  const room = await get('/room/BCDFG');
+  expect(await room.text()).toBe('index');
+  expect(room.headers.get('x-robots-tag')).toBe('noindex');
+  expect(await (await get('/robots.txt')).text()).toContain('https://game.example/sitemap.xml');
+  const sitemap = await (await get('/sitemap.xml')).text();
+  expect(sitemap).toContain('<loc>https://game.example/privacy</loc>');
+  expect(sitemap).not.toContain('room');
+  app.close();
+
+  const moved = await start({ redirectToSite: true });
+  const old = await moved.get('//evil.example/room/BCDFG?a=1');
+  expect(old.status).toBe(301);
+  expect(old.headers.get('location')).toBe('https://game.example//evil.example/room/BCDFG?a=1');
+  expect((await moved.get('/healthz')).status).toBe(200);
+  moved.app.close();
 });

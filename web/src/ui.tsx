@@ -68,6 +68,15 @@ export function RoleCard({ role, small }: { role: Role; small?: boolean }) {
   );
 }
 
+/** Opens in a new tab, so nobody loses their place in a room. */
+export function GuideLink({ children }: { children: ComponentChildren }) {
+  return (
+    <a class="guide-link" href="/how-to-play" target="_blank" rel="noopener">
+      {children}
+    </a>
+  );
+}
+
 /** A native dialog, so focus, Escape and the Android back gesture all work. */
 export function Sheet(props: { title: string; onClose: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDialogElement>(null);

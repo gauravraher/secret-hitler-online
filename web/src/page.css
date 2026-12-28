@@ -1,0 +1,148 @@
+/* The reading pages: how to play, and privacy. */
+html {
+  scroll-padding-top: 16px;
+}
+.read {
+  display: block;
+  max-width: 680px;
+  padding-block: 12px max(32px, env(safe-area-inset-bottom));
+  font-size: 17px;
+  line-height: 1.55;
+}
+.read > * + * {
+  margin-top: 16px;
+}
+.read > h2 {
+  margin-top: 44px;
+}
+h3 {
+  margin: 0;
+}
+.read > h3 {
+  margin-top: 28px;
+}
+.read h3 {
+  font: 700 22px/1.15 var(--display);
+}
+.read :is(p, li, dd) {
+  text-wrap: pretty;
+}
+.read :is(ul, ol):not([class]) {
+  padding-left: 22px;
+}
+.read li + li {
+  margin-top: 8px;
+}
+.read .back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.read .b {
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+}
+.contents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.contents > li + li {
+  margin: 0;
+}
+.contents a {
+  display: block;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  font-weight: 600;
+  text-decoration: none;
+}
+.box {
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--panel);
+}
+.box > * + * {
+  margin-top: 8px;
+}
+.box.L,
+.box.F {
+  background: var(--lib);
+}
+.box.F {
+  background: var(--fas);
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+}
+.steps {
+  counter-reset: step;
+  display: grid;
+  gap: 12px;
+}
+.steps > li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 0 14px;
+}
+.steps > li + li {
+  margin: 0;
+}
+.steps > li::before {
+  content: counter(step);
+  grid-row: span 9;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--go);
+  color: var(--bg);
+  font: 800 24px/1 var(--display);
+}
+.steps > li > * {
+  grid-column: 2;
+}
+.roles > li {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.roles > li + li {
+  margin-top: 14px;
+}
+.read table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.read caption {
+  text-align: left;
+  padding-bottom: 8px;
+  color: var(--mute);
+}
+.read :is(th, td) {
+  padding: 10px 3px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.read details {
+  border-radius: 12px;
+  background: var(--panel);
+}
+.read details + details {
+  margin-top: 8px;
+}
+.read summary {
+  padding: 14px 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.read details p {
+  padding: 0 16px 16px;
+}

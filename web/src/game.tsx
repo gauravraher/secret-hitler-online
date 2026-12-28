@@ -77,11 +77,11 @@ export function Game({ room, game, connection, status }: Props & { status: Conne
 
   useEffect(() => {
     if (!mine || game.phase === 'gameOver') return;
-    document.title = 'Your turn · Closed Session';
+    document.title = 'Your turn · Weasels in Ties';
     // Browsers refuse this until the player has touched the page.
     if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(60);
     return () => {
-      document.title = 'Closed Session';
+      document.title = 'Weasels in Ties';
     };
   }, [mine, game.phase]);
   useEffect(() => window.scrollTo(0, 0), [moment?.seq, game.step]);
