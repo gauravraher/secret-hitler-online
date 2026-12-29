@@ -58,9 +58,11 @@ export function Home(props: { onCreate: () => void; onJoin: () => void }) {
         </div>
         <p class="m credit">
           An unofficial adaptation of{' '}
-          <a href="https://www.secrethitler.com">Secret Hitler</a> by Goat, Wolf, &amp; Cabbage, used
-          under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>.
-          Changed for online play, with new art and wording. <a href="/privacy">Privacy</a>
+          <a href="https://www.secrethitler.com">Secret Hitler</a>, a game by Mike Boxleiter, Tommy
+          Maranges and Mac Schubert, © 2016-2021 Goat, Wolf, &amp; Cabbage, used under{' '}
+          <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. Changed
+          for online play, with new art and wording. This version is free and shared under the same
+          licence. <a href="/licences.txt">Licences</a> · <a href="/privacy">Privacy</a>
         </p>
       </div>
     </main>

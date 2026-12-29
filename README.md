@@ -29,10 +29,14 @@ While working on screens, run `npm run dev` and `npm run dev:web` side by side.
 ## Credit and licence
 
 This is an unofficial adaptation of [Secret Hitler](https://www.secrethitler.com), a game
-created by Goat, Wolf, & Cabbage LLC and licensed under
-[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). It is not affiliated
+created by Mike Boxleiter, Tommy Maranges and Mac Schubert, © 2016-2021 Goat, Wolf, & Cabbage,
+and licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). It is not affiliated
 with or endorsed by them. Changes: adapted for online play, with original artwork and wording.
 This project is non-commercial and shared under the same licence; see `LICENSE`.
+
+The built site also contains Preact and a Vite script (MIT) and the Barlow fonts (SIL Open Font License), which keep
+their own licences. Their notices are in `web/public/licences.txt`; update it when a package that
+ends up in the browser is added or changed.
 
 ## Put it online
 
