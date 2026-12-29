@@ -21,6 +21,7 @@ const MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
   '.woff2': 'font/woff2',
   '.json': 'application/json',
   '.txt': 'text/plain; charset=utf-8',
@@ -354,15 +355,43 @@ async function serve(options: AppOptions, req: IncomingMessage, res: ServerRespo
       return;
     }
   }
-  res.writeHead(200, {
+  // Safari only plays video from servers that can send part of a file.
+  const range = byteRange(req.headers.range, found.size);
+  if (range === 'outside') {
+    res.writeHead(416, { ...SECURITY_HEADERS, 'Content-Range': `bytes */${found.size}` }).end();
+    return;
+  }
+  const { start, end } = range ?? { start: 0, end: found.size - 1 };
+  res.writeHead(range ? 206 : 200, {
     ...SECURITY_HEADERS,
     'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
-    'Content-Length': found.size,
+    'Content-Length': end - start + 1,
+    'Accept-Ranges': 'bytes',
+    ...(range ? { 'Content-Range': `bytes ${start}-${end}/${found.size}` } : {}),
     ...(isPublic && site ? { Link: `<${site.origin}${path}>; rel="canonical"` } : {}),
     ...(isPage && !isPublic ? { 'X-Robots-Tag': 'noindex' } : {}),
     // Vite puts a content hash in the names under /assets.
     'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
   if (req.method === 'HEAD') res.end();
-  else createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  else {
+    const stream = createReadStream(file, range ?? {});
+    // Players often hang up part way, and the file must not stay open when they do.
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => res.destroy()).pipe(res);
+  }
+}
+
+/** Reads a request for one part of a file. Anything unusual gets the whole file, as the standard allows. */
+function byteRange(
+  header: string | undefined,
+  size: number,
+): { start: number; end: number } | 'outside' | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
+  if (!match || (!match[1] && !match[2])) return null;
+  // Without a first number, the second one counts back from the end.
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const end = match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  if (match[1] && match[2] && Number(match[2]) < start) return null;
+  return start >= size ? 'outside' : { start, end };
 }
