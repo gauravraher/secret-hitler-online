@@ -62,6 +62,33 @@ test('a sealed copy cannot be read, changed or opened with another key', () => {
   for (const junk of ['', 'x', null, 5, {}, 'A'.repeat(5000)]) expect(sealer.open(junk)).toBeNull();
 });
 
+test('video can be fetched in parts, which Safari needs', async () => {
+  const distDir = await mkdtemp(join(tmpdir(), 'site-'));
+  await writeFile(join(distDir, 'film.mp4'), '0123456789');
+  await writeFile(join(distDir, 'empty.txt'), '');
+  const app = createApp({ distDir });
+  app.server.listen(0);
+  await once(app.server, 'listening');
+  const base = `http://localhost:${(app.server.address() as AddressInfo).port}`;
+  const get = async (range?: string, name = 'film.mp4') => {
+    const res = await fetch(`${base}/${name}`, { headers: range ? { range } : {} });
+    return [res.status, await res.text(), res.headers.get('content-range')];
+  };
+
+  expect(await get()).toEqual([200, '0123456789', null]);
+  expect(await get('bytes=0-1')).toEqual([206, '01', 'bytes 0-1/10']);
+  expect(await get('bytes=4-')).toEqual([206, '456789', 'bytes 4-9/10']);
+  expect(await get('bytes=-3')).toEqual([206, '789', 'bytes 7-9/10']);
+  expect(await get('bytes=8-99')).toEqual([206, '89', 'bytes 8-9/10']);
+  expect(await get('bytes=10-')).toEqual([416, '', 'bytes */10']);
+  expect(await get('bytes=-0')).toEqual([416, '', 'bytes */10']);
+  for (const odd of ['bytes=5-2', 'bytes=0-1,4-5', 'bytes=-', 'lines=0-1']) {
+    expect(await get(odd)).toEqual([200, '0123456789', null]);
+  }
+  expect(await get(undefined, 'empty.txt')).toEqual([200, '', null]);
+  app.close();
+});
+
 test('search engines find the public pages, and never a room', async () => {
   const distDir = await mkdtemp(join(tmpdir(), 'site-'));
   for (const name of ['index', 'how-to-play', 'privacy']) {

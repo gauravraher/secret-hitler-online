@@ -12,7 +12,8 @@ https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
 That licence includes a disclaimer of warranties.
 
 What was changed: the game was adapted for online play, with computer players,
-original artwork and original wording.
+original artwork and original wording. The how-to-play video was made for this
+site, with a computer-made voice.
 
 Weasels in Ties is not affiliated with or endorsed by the makers of Secret
 Hitler. It is non-commercial, and it is shared under the same licence,
