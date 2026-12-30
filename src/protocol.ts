@@ -9,6 +9,14 @@ export const FACES = 10;
 /** No vowels, or letters and digits that look alike, so codes are easy to read aloud. */
 export const CODE_ALPHABET = 'BCDFGHJKMNPQRTVWXYZ';
 export const CODE_LENGTH = 5;
+/** A friend group's own room, always at the same address and opened with a passcode. */
+export const PRIVATE_ROOM = 'NYE';
+export const MAX_PASSCODE_LENGTH = 40;
+
+/** The address that opens a room. */
+export function roomPath(code: string): string {
+  return code === PRIVATE_ROOM ? `/${code.toLowerCase()}` : `/room/${code}`;
+}
 
 export interface RoomMember {
   id: string;
@@ -45,7 +53,8 @@ export interface RoomState {
 
 export type ClientMessage =
   | { type: 'create'; name: string; face?: number }
-  | { type: 'join'; code: string; name: string; face?: number }
+  /** The passcode is only for the private room. */
+  | { type: 'join'; code: string; name: string; face?: number; passcode?: string }
   | { type: 'resume'; code: string; token: string; backup?: string }
   | { type: 'askSeat'; code: string; playerId: string }
   | { type: 'cancelAsk' }
@@ -64,6 +73,7 @@ export type ErrorCode =
   | 'badName'
   | 'nameTaken'
   | 'noRoom'
+  | 'badPasscode'
   | 'roomFull'
   | 'gameInProgress'
   | 'sessionExpired'

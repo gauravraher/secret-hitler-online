@@ -10,6 +10,7 @@ import {
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  PRIVATE_ROOM,
 } from '../src/protocol.ts';
 import { chooseAction } from './botBrain.ts';
 import type { Sealer } from './seal.ts';
@@ -142,12 +143,16 @@ export class Rooms {
   readonly #limits: RoomLimits;
   readonly #sealer: Sealer | null;
   readonly #now: () => number;
+  readonly #passcode: string;
 
   constructor(
     limits: Partial<RoomLimits> = {},
     sealer: Sealer | null = null,
     now: () => number = Date.now,
+    /** Opens the private room. Without one, that room stays closed. */
+    passcode = '',
   ) {
+    this.#passcode = normalPasscode(passcode);
     this.#sealer = sealer;
     this.#limits = { ...DEFAULT_LIMITS, ...limits };
     this.#now = now;
@@ -162,8 +167,12 @@ export class Rooms {
     if (this.#rooms.size >= this.#limits.maxRooms) {
       throw new RoomError('serverFull', 'The site is full right now. Try again in a few minutes.');
     }
+    this.#addMember(this.#newRoom(this.#newCode()), name, face, connection);
+  }
+
+  #newRoom(code: string): Room {
     const room: Room = {
-      code: this.#newCode(),
+      code,
       id: randomUUID(),
       revision: 0,
       justRestored: false,
@@ -174,12 +183,24 @@ export class Rooms {
       lastActive: this.#now(),
     };
     this.#rooms.set(room.code, room);
-    this.#addMember(room, name, face, connection);
+    return room;
   }
 
-  join(rawCode: unknown, rawName: unknown, face: unknown, connection: Connection): void {
-    const room = this.#find(rawCode);
+  join(
+    rawCode: unknown,
+    rawName: unknown,
+    face: unknown,
+    connection: Connection,
+    passcode?: unknown,
+  ): void {
+    const isPrivate = normalCode(rawCode) === PRIVATE_ROOM;
+    if (isPrivate) this.#checkPasscode(passcode);
     const name = cleanName(rawName);
+    // The private room is always there: the first friend in opens it and is the host.
+    const room =
+      isPrivate && !this.#rooms.has(PRIVATE_ROOM)
+        ? this.#newRoom(PRIVATE_ROOM)
+        : this.#find(rawCode);
     if (room.game) {
       const seats = room.members
         .filter((m) => !isPresent(m))
@@ -599,6 +620,13 @@ export class Rooms {
     return room;
   }
 
+  #checkPasscode(typed: unknown): void {
+    if (!this.#passcode) throw new RoomError('noRoom', 'This room is not open yet.');
+    if (typeof typed !== 'string' || !sameToken(normalPasscode(typed), this.#passcode)) {
+      throw new RoomError('badPasscode', 'That passcode is not right. Check it and try again.');
+    }
+  }
+
   #newCode(): string {
     for (;;) {
       let code = '';
@@ -624,6 +652,11 @@ function stopBots(room: Room): void {
 
 function normalCode(raw: unknown): string {
   return typeof raw === 'string' ? raw.slice(0, 40).toUpperCase().replace(/[^A-Z]/g, '') : '';
+}
+
+/** Phones add capitals and spaces while typing, so neither counts. */
+function normalPasscode(raw: string): string {
+  return raw.slice(0, 200).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 }
 
 function newToken(): string {

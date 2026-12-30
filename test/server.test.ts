@@ -508,3 +508,59 @@ test('everyone is told when the host moves a seat', async () => {
   const notice = await players[4]!.until((all) => all.find((m) => m.type === 'notice'));
   expect(notice.message).toContain('Player 3');
 });
+
+test('the private room opens only with its passcode, and is there again after everyone leaves', async () => {
+  await restart({ ...OPTIONS, privatePasscode: 'Test Words 7' });
+  const enter = async (name: string, passcode?: string) => {
+    const client = await connect();
+    client.send({ type: 'join', code: 'NYE', name, passcode });
+    return client;
+  };
+  await (await enter('Eve')).error('badPasscode');
+  await (await enter('Eve', 'wrong')).error('badPasscode');
+
+  const host = await enter('Ada', ' test words 7 ');
+  expect((await host.joined()).code).toBe('NYE');
+  await (await enter('Eve', 'wrong')).error('badPasscode');
+  const guest = await enter('Ben', 'testwords7');
+  const room = await guest.roomWhere((r) => r.members.length === 2);
+  expect(room.members.map((m) => m.isHost)).toEqual([true, false]);
+
+  for (let i = 0; i < 3; i++) host.send({ type: 'addBot' });
+  await host.roomWhere((r) => r.members.length === 5);
+  host.send({ type: 'start' });
+  await host.roomWhere((r) => r.game !== null);
+  guest.ws.close();
+  await host.roomWhere((r) => r.members.some((m) => !m.connected));
+  // Who is playing is private too.
+  const stranger = await enter('Eve', 'wrong');
+  await stranger.error('badPasscode');
+  expect(stranger.messages.some((m) => m.type === 'openSeats')).toBe(false);
+  await (await enter('Ben', 'testwords7')).until((all) => all.find((m) => m.type === 'openSeats'));
+
+  host.send({ type: 'backToLobby' });
+  await host.roomWhere((r) => r.game === null);
+  host.send({ type: 'kick', playerId: room.members[1]!.id });
+  host.send({ type: 'leave' });
+  await host.until((all) => all.find((m) => m.type === 'removed'));
+  const next = await enter('Cy', 'testwords7');
+  expect((await next.roomWhere(() => true)).members).toHaveLength(1);
+});
+
+test('the private room stays closed without a passcode, and guesses run out', async () => {
+  const early = await connect();
+  early.send({ type: 'join', code: 'NYE', name: 'Eve', passcode: '' });
+  await early.error('noRoom');
+
+  await restart({
+    ...OPTIONS,
+    privatePasscode: 'right',
+    addressLimits: { wrongPasscodes: { max: 2, windowMs: 60_000 } },
+  });
+  const guesser = await connect();
+  for (const passcode of ['a', 'b', 'right']) {
+    guesser.send({ type: 'join', code: 'NYE', name: 'Eve', passcode });
+  }
+  await guesser.error('tooFast');
+  expect(guesser.messages.some((m) => m.type === 'joined')).toBe(false);
+});

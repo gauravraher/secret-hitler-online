@@ -65,6 +65,8 @@ export interface AppOptions {
   trustProxy?: boolean;
   /** Keeps games alive across restarts. Must stay the same between runs. */
   backupSecret?: string;
+  /** Opens the private room. Without one, that room stays closed. */
+  privatePasscode?: string;
   /** The main address, such as https://example.com, for search engines. */
   siteUrl?: string;
   /** Send visitors who use any other address to the main one. */
@@ -76,15 +78,23 @@ interface Guard {
   created(): void;
   mayTryCode(): boolean;
   failedCode(): void;
+  mayTryPasscode(): boolean;
+  wrongPasscode(): void;
 }
 
 export function createApp(options: AppOptions): { server: Server; close(): void } {
   const { distDir, trustProxy = false } = options;
-  const rooms = new Rooms(options.limits, new Sealer(options.backupSecret));
+  const rooms = new Rooms(
+    options.limits,
+    new Sealer(options.backupSecret),
+    Date.now,
+    options.privatePasscode,
+  );
   const perAddress = { ...DEFAULT_ADDRESS_LIMITS, ...options.addressLimits };
   const newConnections = new RateLimiter(perAddress.newConnections);
   const newRooms = new RateLimiter(perAddress.newRooms);
   const failedJoins = new RateLimiter(perAddress.failedJoins);
+  const wrongPasscodes = new RateLimiter(perAddress.wrongPasscodes);
   const open = new Map<string, number>();
   const server = createServer((req, res) => {
     serve(options, req, res).catch((error: unknown) => {
@@ -121,6 +131,8 @@ export function createApp(options: AppOptions): { server: Server; close(): void 
         created: () => newRooms.add(address),
         mayTryCode: () => !failedJoins.isOver(address),
         failedCode: () => failedJoins.add(address),
+        mayTryPasscode: () => !wrongPasscodes.isOver(address),
+        wrongPasscode: () => wrongPasscodes.add(address),
       });
     });
   });
@@ -131,7 +143,7 @@ export function createApp(options: AppOptions): { server: Server; close(): void 
     } catch (error) {
       console.error('Sweep failed:', error);
     }
-    for (const limiter of [newConnections, newRooms, failedJoins]) limiter.sweep();
+    for (const limiter of [newConnections, newRooms, failedJoins, wrongPasscodes]) limiter.sweep();
   }, SWEEP_MS);
   // Phones often vanish without closing the socket, so drop any that miss a heartbeat.
   const heartbeat = setInterval(() => {
@@ -195,6 +207,7 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
       attempt();
     } catch (error) {
       if (error instanceof RoomError && error.code === 'noRoom') guard.failedCode();
+      if (error instanceof RoomError && error.code === 'badPasscode') guard.wrongPasscode();
       throw error;
     }
   };
@@ -215,7 +228,12 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
         rooms.create(message.name, message.face, connection);
         return guard.created();
       case 'join':
-        return tryCode(() => rooms.join(message.code, message.name, message.face, connection));
+        if (message.passcode !== undefined && !guard.mayTryPasscode()) {
+          throw new RoomError('tooFast', 'Too many wrong passcodes. Try again in 10 minutes.');
+        }
+        return tryCode(() =>
+          rooms.join(message.code, message.name, message.face, connection, message.passcode),
+        );
       case 'resume':
         // Gives nothing away: a wrong token and a missing room get the same answer.
         needNoSeat();

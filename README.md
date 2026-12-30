@@ -48,5 +48,9 @@ and allows WebSockets also works: build with `npm ci --include=dev && npm run bu
 `BACKUP_SECRET` to a long random value and games survive a restart: each player's browser keeps an
 encrypted copy of the room that only the server can open. Without it, a restart ends them.
 
+Set `NYE_PASSCODE` to open the private room at `/nye`. Friends who know the passcode always meet
+there; without the setting the room stays closed. Capitals and spaces don't count. Never put the
+passcode in this repository, which is public. A new passcode takes effect when the server restarts.
+
 Once the site has its own address, set `SITE_URL` to it, such as `https://example.com`. Search
 engines are then told to use it, and visitors to any other address are sent there.

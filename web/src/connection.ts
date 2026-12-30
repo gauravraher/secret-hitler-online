@@ -161,6 +161,8 @@ export class GameConnection {
     switch (message.type) {
       case 'joined':
         this.#saveSeat({ code: message.code, token: message.token });
+        // An earlier refusal, such as a wrong passcode, no longer matters.
+        this.#set({ notice: null });
         break;
       case 'backup':
         store.set(BACKUP_KEY, { token: this.#seat?.token, sealed: message.sealed });

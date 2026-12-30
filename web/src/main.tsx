@@ -10,6 +10,7 @@ import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { GameConnection, store } from './connection.ts';
 import type { ConnectionState } from './connection.ts';
+import { PRIVATE_ROOM, roomPath } from '../../src/protocol.ts';
 import { Game } from './game.tsx';
 import { AskForSeat, CreateRoom, Home, JoinRoom, Lobby } from './lobby.tsx';
 import { addSprite } from './sprite.ts';
@@ -17,7 +18,10 @@ import { Face } from './ui.tsx';
 
 type Page = 'home' | 'create' | 'join';
 
-const invitedTo = /^\/room\/([a-z]+)\/?$/i.exec(location.pathname)?.[1]?.toUpperCase() ?? null;
+const isPrivate = location.pathname.replace(/\/$/, '').toLowerCase() === roomPath(PRIVATE_ROOM);
+const invitedTo = isPrivate
+  ? PRIVATE_ROOM
+  : (/^\/room\/([a-z]+)\/?$/i.exec(location.pathname)?.[1]?.toUpperCase() ?? null);
 const socketUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
 let listener: (state: ConnectionState) => void = () => {};
@@ -40,7 +44,7 @@ function App() {
     if (room) {
       setInvite(null);
       setPage('home');
-      history.replaceState(null, '', `/room/${room.code}`);
+      history.replaceState(null, '', roomPath(room.code));
     } else if (page === 'home' && connection.seat === null) {
       history.replaceState(null, '', '/');
     }

@@ -13,3 +13,6 @@ services:
       # Encrypts the room copies that let games continue after a restart.
       - key: BACKUP_SECRET
         generateValue: true
+      # Opens the private room at /nye. Typed in on Render, never kept here.
+      - key: NYE_PASSCODE
+        sync: false

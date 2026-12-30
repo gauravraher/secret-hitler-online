@@ -5,8 +5,11 @@ import {
   CODE_LENGTH,
   FACES,
   MAX_NAME_LENGTH,
+  MAX_PASSCODE_LENGTH,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  PRIVATE_ROOM,
+  roomPath,
 } from '../../src/protocol.ts';
 import type { RoomState } from '../../src/protocol.ts';
 import { store } from './connection.ts';
@@ -134,12 +137,20 @@ export function JoinRoom(props: {
 }) {
   const [profile, set] = useProfile();
   const [code, setCode] = useState(props.invitedTo ?? '');
+  const [passcode, setPasscode] = useState('');
+  const isPrivate = props.invitedTo === PRIVATE_ROOM;
+  const ready = isPrivate ? passcode.trim() !== '' : code.length >= CODE_LENGTH;
   return (
     <form
       class="pg in"
       onSubmit={(e) => {
         e.preventDefault();
-        props.connection.send({ type: 'join', code, ...profile });
+        props.connection.send({
+          type: 'join',
+          code,
+          ...profile,
+          ...(isPrivate ? { passcode } : {}),
+        });
       }}
     >
       <div>
@@ -147,7 +158,31 @@ export function JoinRoom(props: {
           Back
         </button>
       </div>
-      <h1>{props.invitedTo ? `Join room ${props.invitedTo}` : 'Join a room'}</h1>
+      <h1>
+        {isPrivate
+          ? `${PRIVATE_ROOM} private room`
+          : props.invitedTo
+            ? `Join room ${props.invitedTo}`
+            : 'Join a room'}
+      </h1>
+      {isPrivate && (
+        <div>
+          <label for="passcode">Passcode</label>
+          <input
+            id="passcode"
+            maxLength={MAX_PASSCODE_LENGTH}
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck={false}
+            aria-describedby="passcode-help"
+            value={passcode}
+            onInput={(e) => setPasscode(e.currentTarget.value)}
+          />
+          <p id="passcode-help" class="m small-text">
+            Ask a friend in the group if you don’t have it.
+          </p>
+        </div>
+      )}
       {!props.invitedTo && (
         <div>
           <label for="code">Room code</label>
@@ -174,7 +209,7 @@ export function JoinRoom(props: {
       )}
       <ProfileFields profile={profile} set={set} />
       <div class="end">
-        <button class="b" disabled={!profile.name.trim() || code.length < CODE_LENGTH}>
+        <button class="b" disabled={!profile.name.trim() || !ready}>
           Join room
         </button>
       </div>
@@ -184,7 +219,7 @@ export function JoinRoom(props: {
 
 export function InviteButtons({ code }: { code: string }) {
   const [status, setStatus] = useState('');
-  const url = `${location.origin}/room/${code}`;
+  const url = location.origin + roomPath(code);
   const canShare = typeof navigator.share === 'function';
   useEffect(() => {
     if (!status) return;
@@ -236,7 +271,7 @@ export function Lobby({ room, connection }: { room: RoomState; connection: GameC
     <main class="pg lobby">
       <div class="room-code">
         <div class="row spread">
-          <p class="strong">Room code</p>
+          <p class="strong">{room.code === PRIVATE_ROOM ? 'Private room' : 'Room code'}</p>
           <button class="t underline" onClick={() => connection.send({ type: 'leave' })}>
             Leave
           </button>
@@ -245,6 +280,9 @@ export function Lobby({ room, connection }: { room: RoomState; connection: GameC
           {room.code}
         </p>
         <InviteButtons code={room.code} />
+        {room.code === PRIVATE_ROOM && (
+          <p class="small-text">Friends open the link and type the group’s passcode.</p>
+        )}
       </div>
       <div class="lobby-body">
         <div class="row spread">
