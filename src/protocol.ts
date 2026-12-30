@@ -36,6 +36,15 @@ export interface Friend {
   picture: string;
 }
 
+/** One friend's results in the private room. Hitler's wins count as Fascist. */
+export interface ScoreRow {
+  name: string;
+  face: number;
+  games: number;
+  liberalWins: number;
+  fascistWins: number;
+}
+
 export interface OpenSeat {
   id: string;
   name: string;
@@ -65,6 +74,8 @@ export type ClientMessage =
   /** The passcode is only for the private room. */
   | { type: 'join'; code: string; name: string; face?: number; passcode?: string }
   | { type: 'resume'; code: string; token: string; backup?: string }
+  /** This browser's copy of the scoreboard, sent once after each `friends`. */
+  | { type: 'scores'; sealed?: string }
   | { type: 'askSeat'; code: string; playerId: string }
   | { type: 'cancelAsk' }
   | { type: 'answerSeat'; requestId: string; accept: boolean }
@@ -102,6 +113,8 @@ export type ServerMessage =
   | { type: 'openSeats'; code: string; seats: OpenSeat[] }
   /** Only for people who have shown the private room's passcode. */
   | { type: 'friends'; friends: Friend[] }
+  /** The scoreboard, and a sealed copy of it for the browser to keep. */
+  | { type: 'scores'; rows: ScoreRow[]; sealed: string }
   | { type: 'seatAsked' }
   /** A sealed copy of the room for the browser to keep, in case the server restarts. */
   | { type: 'backup'; sealed: string }

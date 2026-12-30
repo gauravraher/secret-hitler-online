@@ -593,3 +593,60 @@ test('friends of the private room get their picture, and only the passcode shows
   again.send({ type: 'resume', code, token });
   await listed(again);
 });
+
+test('the scoreboard comes back after a restart from any friend who was there', async () => {
+  const friends = ['Ada', 'Ben', 'Cy', 'Di'].map((name) => ({ name, picture: 'AAAA' }));
+  const options = { ...OPTIONS, privatePasscode: 'open', friends };
+  await restart(options);
+  const enter = async (name: string, sealed?: string) => {
+    const client = await connect();
+    client.send({ type: 'join', code: 'NYE', name, passcode: 'open' });
+    await client.joined();
+    client.send({ type: 'scores', sealed });
+    await client.until(() => scoresOf(client));
+    return client;
+  };
+  const scoresOf = (c: Client) => {
+    const last = c.messages.findLast((m) => m.type === 'scores');
+    return last?.type === 'scores' ? last : undefined;
+  };
+
+  const people: Client[] = [];
+  for (const { name } of friends) people.push(await enter(name));
+  const [ada] = people as [Client];
+  expect(scoresOf(ada)!.rows).toEqual([]);
+  ada.send({ type: 'addBot' });
+  await ada.roomWhere((r) => r.members.length === 5);
+  ada.send({ type: 'start' });
+  await Promise.all(people.map((p) => p.roomWhere((r) => r.game !== null)));
+  const sentFor = new Map<Client, number>();
+  while (ada.room!.game!.phase !== 'gameOver') {
+    for (const p of people) {
+      const game = p.room!.game!;
+      const move = sentFor.get(p) === game.step ? null : anyMove(game);
+      if (!move) continue;
+      sentFor.set(p, game.step);
+      p.send({ type: 'action', step: game.step, action: move });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const { rows, sealed } = await ada.until(() => (scoresOf(ada)!.rows.length ? scoresOf(ada) : undefined));
+  expect(rows.map((r) => r.name).sort()).toEqual(['Ada', 'Ben', 'Cy', 'Di']);
+  const { winner, players } = ada.room!.game!;
+  for (const row of rows) {
+    const role = players.find((p) => p.name === row.name)!.role;
+    const won = (role === 'liberal' ? 'liberal' : 'fascist') === winner!.team;
+    expect([row.games, row.liberalWins + row.fascistWins]).toEqual([1, won ? 1 : 0]);
+  }
+
+  await restart(options);
+  const newcomer = await enter('Ben');
+  expect(scoresOf(newcomer)!.rows).toEqual([]);
+  await enter('Ada', sealed);
+  // The others see it too, and are given a copy.
+  await newcomer.until(() => (scoresOf(newcomer)!.rows.length === 4 ? true : undefined));
+
+  const stranger = await connect();
+  stranger.send({ type: 'scores', sealed });
+  await stranger.error('notAllowed');
+}, 60_000);

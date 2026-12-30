@@ -44,7 +44,7 @@ const SECURITY_HEADERS = {
 const PUBLIC_PAGES = ['/', '/how-to-play', '/privacy'];
 
 const MAX_MESSAGE_BYTES = 4096;
-/** Only the first message may be this long, because it can carry a room backup. */
+/** Only messages that carry a sealed copy may be this long: the first one, and the scoreboard. */
 const MAX_FIRST_MESSAGE_BYTES = 128 * 1024;
 /** A phone that stops reading must not make the server hold data for it without end. */
 const MAX_UNSENT_BYTES = 1024 * 1024;
@@ -179,6 +179,8 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
   let refilledAt = Date.now();
   let refusals = 0;
   let isFirst = true;
+  /** It was sent the friends, so it may answer with its copy of the scoreboard. */
+  let owesScores = false;
 
   const connection: Connection = {
     send(message: ServerMessage) {
@@ -186,6 +188,7 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message));
       // The seat is already gone or belongs to a newer connection.
       if (message.type === 'removed') seat = null;
+      if (message.type === 'friends') owesScores = true;
     },
     seated(newSeat) {
       seat = newSeat;
@@ -243,6 +246,10 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
         );
       case 'enter':
         return tryPasscode(() => rooms.enter(message.passcode, connection));
+      case 'scores':
+        if (!owesScores) throw new RoomError('notAllowed', 'The scoreboard is not open.');
+        owesScores = false;
+        return rooms.shareScores(message.sealed, connection);
       case 'resume':
         // Gives nothing away: a wrong token and a missing room get the same answer.
         needNoSeat();
@@ -277,7 +284,7 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
 
   ws.on('message', (data, isBinary) => {
     const size = Array.isArray(data) ? Infinity : data.byteLength;
-    if (isBinary || size > (isFirst ? MAX_FIRST_MESSAGE_BYTES : MAX_MESSAGE_BYTES)) {
+    if (isBinary || size > (isFirst || owesScores ? MAX_FIRST_MESSAGE_BYTES : MAX_MESSAGE_BYTES)) {
       ws.close(1009);
       return;
     }

@@ -16,7 +16,7 @@ import { store } from './connection.ts';
 import type { ConnectionState, GameConnection } from './connection.ts';
 import hero from './hero.svg?raw';
 import { SEATS } from './text.ts';
-import { Face, GuideLink } from './ui.tsx';
+import { Face, GuideLink, Scoreboard } from './ui.tsx';
 
 interface Profile {
   name: string;
@@ -383,6 +383,7 @@ export function Lobby({ room, connection }: { room: RoomState; connection: GameC
             </li>
           ))}
         </ul>
+        <Scoreboard />
         <GuideLink>New to the game? Read the easy guide</GuideLink>
         <div class="end">
           {me?.isHost ? (

@@ -25,7 +25,7 @@ import {
   roundNumber,
   WIN_REASON,
 } from './text.ts';
-import { Face, faceOf, Icon, memberOf, partyClass, partyIcon, roleParty } from './ui.tsx';
+import { Face, faceOf, Icon, memberOf, partyClass, partyIcon, roleParty, Scoreboard } from './ui.tsx';
 import type { IconName } from './ui.tsx';
 
 interface Props {
@@ -773,6 +773,7 @@ function GameOver({ room, game, connection }: Props) {
             </li>
           ))}
         </ul>
+        <Scoreboard />
         <div class="end still">
           {isHost ? (
             <button class="b" onClick={() => connection.send({ type: 'backToLobby' })}>
