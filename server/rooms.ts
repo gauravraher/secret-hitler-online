@@ -13,7 +13,8 @@ import {
   PRIVATE_ROOM,
 } from '../src/protocol.ts';
 import { chooseAction } from './botBrain.ts';
-import type { Sealer } from './seal.ts';
+import { Scores } from './scores.ts';
+import { Sealer } from './seal.ts';
 import type { ErrorCode, Friend, RoomState, ServerMessage } from '../src/protocol.ts';
 
 export interface Connection {
@@ -56,6 +57,8 @@ interface Room {
   hostId: string;
   members: Member[];
   game: GameState | null;
+  /** Tells this game apart from others on the scoreboard. */
+  gameId: string;
   seatRequests: PendingSeat[];
   lastActive: number;
 }
@@ -69,6 +72,7 @@ interface Backup {
   hostId: string;
   members: { id: string; name: string; face: number; token: string; bot: boolean }[];
   game: GameState | null;
+  gameId?: string;
 }
 
 export interface Seat {
@@ -145,6 +149,9 @@ export class Rooms {
   readonly #now: () => number;
   readonly #passcode: string;
   readonly #friends: Friend[];
+  readonly #scores: Scores;
+  /** Browsers whose own copy of the scores is in. Before that, a new copy could replace it. */
+  readonly #sharedScores = new WeakSet<Connection>();
 
   constructor(
     limits: Partial<RoomLimits> = {},
@@ -155,6 +162,7 @@ export class Rooms {
     friends: Friend[] = [],
   ) {
     this.#friends = friends;
+    this.#scores = new Scores(sealer ?? new Sealer(undefined));
     this.#passcode = normalPasscode(passcode);
     this.#sealer = sealer;
     this.#limits = { ...DEFAULT_LIMITS, ...limits };
@@ -182,6 +190,7 @@ export class Rooms {
       hostId: '',
       members: [],
       game: null,
+      gameId: '',
       seatRequests: [],
       lastActive: this.#now(),
     };
@@ -193,6 +202,46 @@ export class Rooms {
   enter(passcode: unknown, connection: Connection): void {
     this.#checkPasscode(passcode);
     connection.send({ type: 'friends', friends: this.#friends });
+  }
+
+  /** Take in a friend's copy of the scoreboard, and show the result. */
+  shareScores(sealed: unknown, connection: Connection): void {
+    const isNews = this.#scores.merge(sealed);
+    this.#sharedScores.add(connection);
+    this.#sendScores(connection);
+    if (isNews) this.#showScores(connection);
+  }
+
+  #sendScores(connection: Connection): void {
+    const rows = this.#scores.rows(this.#friends);
+    connection.send({ type: 'scores', rows, sealed: this.#scores.seal() });
+  }
+
+  #showScores(except?: Connection): void {
+    for (const { connection } of this.#rooms.get(PRIVATE_ROOM)?.members ?? []) {
+      if (connection && connection !== except && this.#sharedScores.has(connection)) {
+        this.#sendScores(connection);
+      }
+    }
+  }
+
+  /** Count a finished game of the private room. */
+  #score(room: Room): void {
+    const { game } = room;
+    if (room.code !== PRIVATE_ROOM || !game?.winner) return;
+    const isBot = (id: string) => room.members.some((m) => m.id === id && m.bot);
+    const people = game.players.filter((p) => !isBot(p.id));
+    // Trying the game out against the computer should not count.
+    if (people.length * 2 <= game.players.length) return;
+    const isNew = this.#scores.add([
+      {
+        id: room.gameId,
+        at: Math.floor(this.#now() / 1000),
+        winner: game.winner.team,
+        players: people.map((p) => [p.name, p.role]),
+      },
+    ]);
+    if (isNew) this.#showScores();
   }
 
   join(
@@ -334,6 +383,7 @@ export class Rooms {
       players: room.members.map(({ id, name }) => ({ id, name })),
       seed: randomBytes(16).toString('hex'),
     });
+    room.gameId = randomBytes(6).toString('base64url');
     this.#changed(room);
   }
 
@@ -515,6 +565,7 @@ export class Rooms {
         bot: m.bot ? { step: -1, timer: null } : null,
       })),
       game: backup.game,
+      gameId: backup.gameId ?? backup.id,
       seatRequests: current?.seatRequests ?? [],
       lastActive: now,
     });
@@ -539,10 +590,12 @@ export class Rooms {
           bot: bot !== null,
         })),
         game: room.game,
+        gameId: room.gameId,
       };
       const sealed = this.#sealer.seal(backup);
       for (const m of room.members) m.connection?.send({ type: 'backup', sealed });
     }
+    this.#score(room);
     this.#broadcast(room);
   }
 

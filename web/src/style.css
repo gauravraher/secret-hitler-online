@@ -586,6 +586,48 @@ input.code-input {
   gap: 4px;
   min-width: 0;
 }
+.scoreboard {
+  display: grid;
+  gap: 8px;
+}
+.scoreboard table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.scoreboard th,
+.scoreboard td {
+  padding: 6px 0;
+  text-align: center;
+}
+.scoreboard thead th {
+  color: var(--mute);
+  font-size: 13px;
+  font-weight: 600;
+}
+.scoreboard th:first-child {
+  width: 38%;
+  text-align: left;
+}
+.scoreboard tbody tr {
+  border-top: 1px solid var(--line);
+}
+.scoreboard tbody th div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.scoreboard tbody th span {
+  min-width: 0;
+}
+.scoreboard td:nth-child(4) {
+  color: var(--lib);
+}
+.scoreboard td:nth-child(5) {
+  color: var(--fas);
+}
 .voters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));

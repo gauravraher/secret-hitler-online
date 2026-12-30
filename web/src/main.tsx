@@ -14,7 +14,7 @@ import { PRIVATE_ROOM, roomPath } from '../../src/protocol.ts';
 import { Game } from './game.tsx';
 import { AskForSeat, CreateRoom, Home, JoinPrivateRoom, JoinRoom, Lobby } from './lobby.tsx';
 import { addSprite } from './sprite.ts';
-import { Face, Friends } from './ui.tsx';
+import { Face, Friends, Scores } from './ui.tsx';
 
 type Page = 'home' | 'create' | 'join';
 
@@ -110,7 +110,9 @@ function App() {
 
   return (
     <Friends.Provider value={state.friends ?? []}>
-      {screen}
+      <Scores.Provider value={room?.code === PRIVATE_ROOM ? state.scores : null}>
+        {screen}
+      </Scores.Provider>
       {state.status !== 'online' && !room?.game && !state.movedAway && (
         <p class="offline" role="status">
           {state.status === 'offline' ? 'Reconnecting…' : 'Connecting…'}

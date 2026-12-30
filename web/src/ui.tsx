@@ -4,7 +4,7 @@ import type { ComponentChildren } from 'preact';
 import { useContext, useEffect, useRef } from 'preact/hooks';
 import type { Party, Role } from '../../src/engine/index.ts';
 import { FACES } from '../../src/protocol.ts';
-import type { Friend, RoomMember, RoomState } from '../../src/protocol.ts';
+import type { Friend, RoomMember, RoomState, ScoreRow } from '../../src/protocol.ts';
 import { ROLE_NAME } from './text.ts';
 
 export type IconName =
@@ -48,6 +48,51 @@ export function Face({ face, size }: { face: number; size?: number }) {
     <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
       <use href={`#cs-p${face % FACES}`} />
     </svg>
+  );
+}
+
+export const Scores = createContext<ScoreRow[] | null>(null);
+
+/** Only the private room has one. */
+export function Scoreboard() {
+  const rows = useContext(Scores);
+  if (!rows) return null;
+  return (
+    <section class="scoreboard">
+      <h2>Scoreboard</h2>
+      {rows.length === 0 ? (
+        <p class="m">Your first finished game will show here.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Player</th>
+              <th scope="col">Games</th>
+              <th scope="col">Wins</th>
+              <th scope="col">Liberal</th>
+              <th scope="col">Fascist</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.name}>
+                <th scope="row">
+                  <div>
+                    <Face face={r.face} size={32} />
+                    <span>{r.name}</span>
+                  </div>
+                </th>
+                <td>{r.games}</td>
+                <td class="strong">{r.liberalWins + r.fascistWins}</td>
+                <td>{r.liberalWins}</td>
+                <td>{r.fascistWins}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <p class="m small-text">Games count when people outnumber computer players.</p>
+    </section>
   );
 }
 

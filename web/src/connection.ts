@@ -1,5 +1,5 @@
 // Keeps one live connection to the server and takes the seat back after a drop.
-import type { ClientMessage, Friend, OpenSeat, RoomState, ServerMessage } from '../../src/protocol.ts';
+import type { ClientMessage, Friend, OpenSeat, RoomState, ScoreRow, ServerMessage } from '../../src/protocol.ts';
 
 export interface SavedSeat {
   code: string;
@@ -15,12 +15,15 @@ export interface ConnectionState {
   openSeats: { code: string; seats: OpenSeat[]; asked: boolean } | null;
   /** The private room's friends, once the passcode was right. */
   friends: Friend[] | null;
+  /** The private room's scoreboard, best first. */
+  scores: ScoreRow[] | null;
   /** This seat was opened in another tab or on another device. */
   movedAway: boolean;
 }
 
 const SEAT_KEY = 'seat';
 const BACKUP_KEY = 'backup';
+const SCORES_KEY = 'scores';
 const PING_MS = 20_000;
 const PONG_TIMEOUT_MS = 8_000;
 const MAX_RETRY_MS = 8_000;
@@ -45,7 +48,7 @@ export const store = {
 };
 
 export class GameConnection {
-  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, friends: null, movedAway: false };
+  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, friends: null, scores: null, movedAway: false };
   #seat: SavedSeat | null = store.get<SavedSeat>(SEAT_KEY);
   #socket: WebSocket | null = null;
   #queued: ClientMessage | null = null;
@@ -174,6 +177,11 @@ export class GameConnection {
         break;
       case 'friends':
         this.#set({ friends: message.friends, notice: null });
+        this.send({ type: 'scores', sealed: store.get<string>(SCORES_KEY) ?? undefined });
+        break;
+      case 'scores':
+        store.set(SCORES_KEY, message.sealed);
+        this.#set({ scores: message.rows });
         break;
       case 'openSeats':
         this.#set({ openSeats: { code: message.code, seats: message.seats, asked: false } });
