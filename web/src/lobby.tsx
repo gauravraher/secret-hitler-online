@@ -383,7 +383,9 @@ export function Lobby({ room, connection }: { room: RoomState; connection: GameC
             </li>
           ))}
         </ul>
-        <Scoreboard />
+        <Scoreboard
+          onReset={me?.isHost ? (name) => connection.send({ type: 'resetScore', name }) : undefined}
+        />
         <GuideLink>New to the game? Read the easy guide</GuideLink>
         <div class="end">
           {me?.isHost ? (

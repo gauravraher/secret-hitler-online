@@ -250,6 +250,8 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
         if (!owesScores) throw new RoomError('notAllowed', 'The scoreboard is not open.');
         owesScores = false;
         return rooms.shareScores(message.sealed, connection);
+      case 'resetScore':
+        return rooms.resetScore(needSeat(), message.name);
       case 'resume':
         // Gives nothing away: a wrong token and a missing room get the same answer.
         needNoSeat();

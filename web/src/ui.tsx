@@ -1,7 +1,7 @@
 // Small pieces shared by every screen.
 import { createContext } from 'preact';
 import type { ComponentChildren } from 'preact';
-import { useContext, useEffect, useRef } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { Party, Role } from '../../src/engine/index.ts';
 import { FACES } from '../../src/protocol.ts';
 import type { Friend, RoomMember, RoomState, ScoreRow } from '../../src/protocol.ts';
@@ -54,8 +54,9 @@ export function Face({ face, size }: { face: number; size?: number }) {
 export const Scores = createContext<ScoreRow[] | null>(null);
 
 /** Only the private room has one. */
-export function Scoreboard() {
+export function Scoreboard({ onReset }: { onReset?: (name: string) => void }) {
   const rows = useContext(Scores);
+  const [resetting, setResetting] = useState(false);
   if (!rows) return null;
   return (
     <section class="scoreboard">
@@ -92,7 +93,58 @@ export function Scoreboard() {
         </table>
       )}
       <p class="m small-text">Games count when people outnumber computer players.</p>
+      {onReset && rows.length > 0 && (
+        <div>
+          <button class="t flush underline" onClick={() => setResetting(true)}>
+            Reset a score
+          </button>
+        </div>
+      )}
+      {onReset && resetting && (
+        <ResetSheet rows={rows} onReset={onReset} onClose={() => setResetting(false)} />
+      )}
     </section>
+  );
+}
+
+function ResetSheet(props: {
+  rows: ScoreRow[];
+  onReset: (name: string) => void;
+  onClose: () => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <Sheet title={picked ? `Reset ${picked}’s score?` : 'Reset a score'} onClose={props.onClose}>
+      {picked ? (
+        <div class="stack">
+          <p>{picked} starts again from zero. Nobody else’s score changes. You can’t undo this.</p>
+          <button
+            class="b"
+            onClick={() => {
+              props.onReset(picked);
+              props.onClose();
+            }}
+          >
+            Reset {picked}’s score
+          </button>
+          <button class="b q" onClick={() => setPicked(null)}>
+            Go back
+          </button>
+        </div>
+      ) : (
+        <div class="stack tight">
+          {props.rows.map((r) => (
+            <button key={r.name} class="row seat-row slim" onClick={() => setPicked(r.name)}>
+              <Face face={r.face} size={40} />
+              <span class="grow">{r.name}</span>
+              <span class="m">
+                {r.liberalWins + r.fascistWins} of {r.games} won
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </Sheet>
   );
 }
 
