@@ -72,7 +72,9 @@ svg {
   flex: none;
 }
 
-svg.photo {
+img.photo {
+  display: block;
+  flex: none;
   border-radius: 50%;
 }
 
@@ -387,7 +389,8 @@ input.code-input {
   background: var(--go);
   color: var(--bg);
 }
-.seat.no > svg {
+.seat.no > svg,
+.seat.no > img {
   opacity: 0.4;
 }
 .seat.open {
@@ -747,7 +750,8 @@ input.code-input {
 .moment h1 {
   font-size: 52px;
 }
-.moment-art svg {
+.moment-art svg,
+.moment-art img {
   width: min(220px, 56vw, 34dvh);
   height: auto;
 }
@@ -959,7 +963,8 @@ input.code-input {
     min-height: 132px;
     justify-content: center;
   }
-  .board .seat > svg {
+  .board .seat > svg,
+  .board .seat > img {
     width: 72px;
     height: 72px;
   }

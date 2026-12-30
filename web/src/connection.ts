@@ -47,6 +47,19 @@ export const store = {
   },
 };
 
+/** How "<svg " begins in base64. */
+export const SVG_START = 'PHN2Zy';
+
+/**
+ * A drawing holds its movement in its style. Browsers do not tell a picture that someone asked for
+ * less motion, so for them the style is taken out.
+ */
+function withLessMotion(friend: Friend): Friend {
+  if (!friend.picture.startsWith(SVG_START)) return friend;
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) return friend;
+  return { ...friend, picture: btoa(atob(friend.picture).replace(/<style>.*?<\/style>/s, '')) };
+}
+
 export class GameConnection {
   state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, friends: null, scores: null, movedAway: false };
   #seat: SavedSeat | null = store.get<SavedSeat>(SEAT_KEY);
@@ -176,7 +189,7 @@ export class GameConnection {
         this.#notify(message.message);
         break;
       case 'friends':
-        this.#set({ friends: message.friends, notice: null });
+        this.#set({ friends: message.friends.map(withLessMotion), notice: null });
         this.send({ type: 'scores', sealed: store.get<string>(SCORES_KEY) ?? undefined });
         break;
       case 'scores':

@@ -32,7 +32,7 @@ export interface RoomMember {
 /** Someone the private room already knows. Friend number n uses portrait FACES + n. */
 export interface Friend {
   name: string;
-  /** A WebP picture in base64. */
+  /** A WebP photo or an SVG drawing, in base64. */
   picture: string;
 }
 

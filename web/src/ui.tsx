@@ -5,6 +5,7 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { Party, Role } from '../../src/engine/index.ts';
 import { FACES } from '../../src/protocol.ts';
 import type { Friend, RoomMember, RoomState, ScoreRow } from '../../src/protocol.ts';
+import { SVG_START } from './connection.ts';
 import { ROLE_NAME } from './text.ts';
 
 export type IconName =
@@ -38,10 +39,15 @@ export const Friends = createContext<Friend[]>([]);
 export function Face({ face, size }: { face: number; size?: number }) {
   const friend = useContext(Friends)[face - FACES];
   if (friend) {
+    // As an image, a drawing can move but cannot run scripts.
     return (
-      <svg class="photo" viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
-        <image href={`data:image/webp;base64,${friend.picture}`} width="64" height="64" />
-      </svg>
+      <img
+        class="photo"
+        src={`data:image/${friend.picture.startsWith(SVG_START) ? 'svg+xml' : 'webp'};base64,${friend.picture}`}
+        width={size}
+        height={size}
+        alt=""
+      />
     );
   }
   return (
