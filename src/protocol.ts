@@ -9,6 +9,14 @@ export const FACES = 10;
 /** No vowels, or letters and digits that look alike, so codes are easy to read aloud. */
 export const CODE_ALPHABET = 'BCDFGHJKMNPQRTVWXYZ';
 export const CODE_LENGTH = 5;
+/** A friend group's own room, always at the same address and opened with a passcode. */
+export const PRIVATE_ROOM = 'NYE';
+export const MAX_PASSCODE_LENGTH = 40;
+
+/** The address that opens a room. */
+export function roomPath(code: string): string {
+  return code === PRIVATE_ROOM ? `/${code.toLowerCase()}` : `/room/${code}`;
+}
 
 export interface RoomMember {
   id: string;
@@ -19,6 +27,13 @@ export interface RoomMember {
   isBot: boolean;
   /** Which portrait they use. No two people in a room share one. */
   face: number;
+}
+
+/** Someone the private room already knows. Friend number n uses portrait FACES + n. */
+export interface Friend {
+  name: string;
+  /** A WebP picture in base64. */
+  picture: string;
 }
 
 export interface OpenSeat {
@@ -45,7 +60,10 @@ export interface RoomState {
 
 export type ClientMessage =
   | { type: 'create'; name: string; face?: number }
-  | { type: 'join'; code: string; name: string; face?: number }
+  /** Unlocks the private room's list of friends, before picking who you are. */
+  | { type: 'enter'; passcode: string }
+  /** The passcode is only for the private room. */
+  | { type: 'join'; code: string; name: string; face?: number; passcode?: string }
   | { type: 'resume'; code: string; token: string; backup?: string }
   | { type: 'askSeat'; code: string; playerId: string }
   | { type: 'cancelAsk' }
@@ -64,6 +82,7 @@ export type ErrorCode =
   | 'badName'
   | 'nameTaken'
   | 'noRoom'
+  | 'badPasscode'
   | 'roomFull'
   | 'gameInProgress'
   | 'sessionExpired'
@@ -81,6 +100,8 @@ export type ServerMessage =
   | { type: 'joined'; code: string; playerId: string; token: string }
   /** The game has started, but these players are away. Someone may ask for their own seat back. */
   | { type: 'openSeats'; code: string; seats: OpenSeat[] }
+  /** Only for people who have shown the private room's passcode. */
+  | { type: 'friends'; friends: Friend[] }
   | { type: 'seatAsked' }
   /** A sealed copy of the room for the browser to keep, in case the server restarts. */
   | { type: 'backup'; sealed: string }

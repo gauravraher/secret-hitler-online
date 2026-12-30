@@ -1,5 +1,5 @@
 // Keeps one live connection to the server and takes the seat back after a drop.
-import type { ClientMessage, OpenSeat, RoomState, ServerMessage } from '../../src/protocol.ts';
+import type { ClientMessage, Friend, OpenSeat, RoomState, ServerMessage } from '../../src/protocol.ts';
 
 export interface SavedSeat {
   code: string;
@@ -13,6 +13,8 @@ export interface ConnectionState {
   notice: { id: number; text: string } | null;
   /** A started game whose absent players may include this person. */
   openSeats: { code: string; seats: OpenSeat[]; asked: boolean } | null;
+  /** The private room's friends, once the passcode was right. */
+  friends: Friend[] | null;
   /** This seat was opened in another tab or on another device. */
   movedAway: boolean;
 }
@@ -43,7 +45,7 @@ export const store = {
 };
 
 export class GameConnection {
-  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, movedAway: false };
+  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, friends: null, movedAway: false };
   #seat: SavedSeat | null = store.get<SavedSeat>(SEAT_KEY);
   #socket: WebSocket | null = null;
   #queued: ClientMessage | null = null;
@@ -79,7 +81,7 @@ export class GameConnection {
   send(message: ClientMessage): void {
     if (this.#socket?.readyState === WebSocket.OPEN) {
       this.#socket.send(JSON.stringify(message));
-    } else if (message.type === 'create' || message.type === 'join') {
+    } else if (['create', 'join', 'enter'].includes(message.type)) {
       this.#queued = message;
       this.#checkNow();
     } else {
@@ -161,12 +163,17 @@ export class GameConnection {
     switch (message.type) {
       case 'joined':
         this.#saveSeat({ code: message.code, token: message.token });
+        // An earlier refusal, such as a wrong passcode, no longer matters.
+        this.#set({ notice: null });
         break;
       case 'backup':
         store.set(BACKUP_KEY, { token: this.#seat?.token, sealed: message.sealed });
         break;
       case 'notice':
         this.#notify(message.message);
+        break;
+      case 'friends':
+        this.#set({ friends: message.friends, notice: null });
         break;
       case 'openSeats':
         this.#set({ openSeats: { code: message.code, seats: message.seats, asked: false } });

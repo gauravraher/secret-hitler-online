@@ -72,6 +72,10 @@ svg {
   flex: none;
 }
 
+svg.photo {
+  border-radius: 50%;
+}
+
 /* Text helpers */
 .m {
   color: var(--mute);
@@ -358,6 +362,9 @@ input.code-input {
   border-radius: 14px;
   font-size: 15px;
   font-weight: 600;
+}
+.seats.friends {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .seat-name {
   max-width: 100%;

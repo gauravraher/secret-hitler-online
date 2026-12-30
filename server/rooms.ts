@@ -10,10 +10,11 @@ import {
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
   MIN_PLAYERS,
+  PRIVATE_ROOM,
 } from '../src/protocol.ts';
 import { chooseAction } from './botBrain.ts';
 import type { Sealer } from './seal.ts';
-import type { ErrorCode, RoomState, ServerMessage } from '../src/protocol.ts';
+import type { ErrorCode, Friend, RoomState, ServerMessage } from '../src/protocol.ts';
 
 export interface Connection {
   send(message: ServerMessage): void;
@@ -142,12 +143,19 @@ export class Rooms {
   readonly #limits: RoomLimits;
   readonly #sealer: Sealer | null;
   readonly #now: () => number;
+  readonly #passcode: string;
+  readonly #friends: Friend[];
 
   constructor(
     limits: Partial<RoomLimits> = {},
     sealer: Sealer | null = null,
     now: () => number = Date.now,
+    /** Opens the private room. Without one, that room stays closed. */
+    passcode = '',
+    friends: Friend[] = [],
   ) {
+    this.#friends = friends;
+    this.#passcode = normalPasscode(passcode);
     this.#sealer = sealer;
     this.#limits = { ...DEFAULT_LIMITS, ...limits };
     this.#now = now;
@@ -162,8 +170,12 @@ export class Rooms {
     if (this.#rooms.size >= this.#limits.maxRooms) {
       throw new RoomError('serverFull', 'The site is full right now. Try again in a few minutes.');
     }
+    this.#addMember(this.#newRoom(this.#newCode()), name, face, connection);
+  }
+
+  #newRoom(code: string): Room {
     const room: Room = {
-      code: this.#newCode(),
+      code,
       id: randomUUID(),
       revision: 0,
       justRestored: false,
@@ -174,12 +186,30 @@ export class Rooms {
       lastActive: this.#now(),
     };
     this.#rooms.set(room.code, room);
-    this.#addMember(room, name, face, connection);
+    return room;
   }
 
-  join(rawCode: unknown, rawName: unknown, face: unknown, connection: Connection): void {
-    const room = this.#find(rawCode);
+  /** Show the private room's friends to someone who knows the passcode. */
+  enter(passcode: unknown, connection: Connection): void {
+    this.#checkPasscode(passcode);
+    connection.send({ type: 'friends', friends: this.#friends });
+  }
+
+  join(
+    rawCode: unknown,
+    rawName: unknown,
+    face: unknown,
+    connection: Connection,
+    passcode?: unknown,
+  ): void {
+    const isPrivate = normalCode(rawCode) === PRIVATE_ROOM;
+    if (isPrivate) this.#checkPasscode(passcode);
     const name = cleanName(rawName);
+    // The private room is always there: the first friend in opens it and is the host.
+    const room =
+      isPrivate && !this.#rooms.has(PRIVATE_ROOM)
+        ? this.#newRoom(PRIVATE_ROOM)
+        : this.#find(rawCode);
     if (room.game) {
       const seats = room.members
         .filter((m) => !isPresent(m))
@@ -400,12 +430,19 @@ export class Rooms {
     return {
       id: randomUUID(),
       name,
-      face: freeFace(room, face),
+      face: this.#friendFace(room, name) ?? freeFace(room, face),
       token: newToken(),
       connection: null,
       disconnectedAt: null,
       bot: null,
     };
+  }
+
+  /** Friends are known by name in the private room, and always have their own picture. */
+  #friendFace(room: Room, name: string): number | null {
+    if (room.code !== PRIVATE_ROOM) return null;
+    const index = this.#friends.findIndex((f) => f.name.toLowerCase() === name.toLowerCase());
+    return index < 0 ? null : FACES + index;
   }
 
   #welcome(room: Room, member: Member, connection: Connection): void {
@@ -421,6 +458,7 @@ export class Rooms {
     member.connection = connection;
     member.disconnectedAt = null;
     connection.seated({ code: room.code, playerId: member.id });
+    if (room.code === PRIVATE_ROOM) connection.send({ type: 'friends', friends: this.#friends });
     // Anyone else asking for this seat is too late.
     for (const r of room.seatRequests) {
       if (r.playerId === member.id && r.connection !== connection) {
@@ -599,6 +637,13 @@ export class Rooms {
     return room;
   }
 
+  #checkPasscode(typed: unknown): void {
+    if (!this.#passcode) throw new RoomError('noRoom', 'This room is not open yet.');
+    if (typeof typed !== 'string' || !sameToken(normalPasscode(typed), this.#passcode)) {
+      throw new RoomError('badPasscode', 'That passcode is not right. Check it and try again.');
+    }
+  }
+
   #newCode(): string {
     for (;;) {
       let code = '';
@@ -624,6 +669,11 @@ function stopBots(room: Room): void {
 
 function normalCode(raw: unknown): string {
   return typeof raw === 'string' ? raw.slice(0, 40).toUpperCase().replace(/[^A-Z]/g, '') : '';
+}
+
+/** Phones add capitals and spaces while typing, so neither counts. */
+function normalPasscode(raw: string): string {
+  return raw.slice(0, 200).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 }
 
 function newToken(): string {

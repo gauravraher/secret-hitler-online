@@ -13,6 +13,8 @@ export interface AddressLimits {
   newRooms: RateRule;
   /** Wrong room codes, so nobody can hunt for other people's rooms. */
   failedJoins: RateRule;
+  /** Wrong passcodes. Stricter, because everyone knows where the private room is. */
+  wrongPasscodes: RateRule;
 }
 
 export const DEFAULT_ADDRESS_LIMITS: AddressLimits = {
@@ -20,6 +22,7 @@ export const DEFAULT_ADDRESS_LIMITS: AddressLimits = {
   newConnections: { max: 240, windowMs: 60_000 },
   newRooms: { max: 20, windowMs: 10 * 60_000 },
   failedJoins: { max: 30, windowMs: 60_000 },
+  wrongPasscodes: { max: 20, windowMs: 10 * 60_000 },
 };
 
 /** Counts events for each key in fixed windows. */
