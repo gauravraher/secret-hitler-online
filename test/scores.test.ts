@@ -61,3 +61,22 @@ test('a full scoreboard drops the oldest games and still fits in a message', () 
   expect(book.rows([])[0]!.games).toBe(MAX_GAMES);
   expect(JSON.stringify({ type: 'scores', sealed: book.seal() }).length).toBeLessThan(120 * 1024);
 });
+
+test('a reset clears one player, and an older copy cannot bring the score back', () => {
+  const players: Record<string, Role> = { Ada: 'liberal', Ben: 'liberal' };
+  const book = bookOf(game('a', 'liberal', players, 10), game('b', 'liberal', players, 20));
+  const old = book.seal();
+  expect(book.reset('ADA', 20)).toBe(true);
+  const games = (b: Scores) => Object.fromEntries(b.rows([]).map((r) => [r.name, r.games]));
+  expect(games(book)).toEqual({ Ben: 2 });
+  book.merge(old);
+  expect(games(book)).toEqual({ Ben: 2 });
+
+  // The same holds on a restarted server, whichever copy arrives first.
+  book.add([game('c', 'fascist', players, 30)]);
+  for (const copies of [[old, book.seal()], [book.seal(), old]]) {
+    const next = new Scores(sealer);
+    for (const copy of copies) next.merge(copy);
+    expect(games(next)).toEqual({ Ada: 1, Ben: 3 });
+  }
+});

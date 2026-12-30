@@ -646,6 +646,17 @@ test('the scoreboard comes back after a restart from any friend who was there', 
   // The others see it too, and are given a copy.
   await newcomer.until(() => (scoresOf(newcomer)!.rows.length === 4 ? true : undefined));
 
+  // Only the host resets a score, and everyone sees it.
+  const last = await enter('Cy', sealed);
+  last.send({ type: 'resetScore', name: 'Ada' });
+  await last.error('notHost');
+  newcomer.send({ type: 'resetScore', name: 'Nobody' });
+  await newcomer.error('notAllowed');
+  newcomer.send({ type: 'resetScore', name: 'Ada' });
+  await last.until(() => (scoresOf(last)!.rows.length === 3 ? true : undefined));
+  await last.until((all) => all.find((m) => m.type === 'notice'));
+  expect(scoresOf(last)!.rows.map((r) => r.name)).not.toContain('Ada');
+
   const stranger = await connect();
   stranger.send({ type: 'scores', sealed });
   await stranger.error('notAllowed');

@@ -76,6 +76,8 @@ export type ClientMessage =
   | { type: 'resume'; code: string; token: string; backup?: string }
   /** This browser's copy of the scoreboard, sent once after each `friends`. */
   | { type: 'scores'; sealed?: string }
+  /** Start one player's score again from zero. Private room, host only. */
+  | { type: 'resetScore'; name: string }
   | { type: 'askSeat'; code: string; playerId: string }
   | { type: 'cancelAsk' }
   | { type: 'answerSeat'; requestId: string; accept: boolean }

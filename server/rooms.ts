@@ -212,6 +212,19 @@ export class Rooms {
     if (isNews) this.#showScores(connection);
   }
 
+  resetScore(seat: Seat, name: unknown): void {
+    const room = this.#hostRoom(seat);
+    const row =
+      room.code === PRIVATE_ROOM && this.#scores.rows(this.#friends).find((r) => r.name === name);
+    if (!row) throw new RoomError('notAllowed', 'That player has no score to reset.');
+    this.#scores.reset(row.name, Math.floor(this.#now() / 1000));
+    this.#showScores();
+    // Everyone is told, so no score disappears quietly.
+    for (const m of room.members) {
+      m.connection?.send({ type: 'notice', message: `The host reset ${row.name}’s score.` });
+    }
+  }
+
   #sendScores(connection: Connection): void {
     const rows = this.#scores.rows(this.#friends);
     connection.send({ type: 'scores', rows, sealed: this.#scores.seal() });

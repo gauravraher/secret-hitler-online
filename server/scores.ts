@@ -20,6 +20,8 @@ export const MAX_GAMES = 1000;
 
 export class Scores {
   #games = new Map<string, GameRecord>();
+  /** When each player's score was last reset. Kept, so an older copy cannot undo a reset. */
+  readonly #resets = new Map<string, number>();
   #sealed: string | null = null;
   readonly #sealer: Sealer;
 
@@ -48,12 +50,30 @@ export class Scores {
 
   /** Take in a browser's copy. Only this server can have made it, so its contents are sound. */
   merge(sealed: unknown): boolean {
-    const copy = this.#sealer.open(sealed) as { scores?: GameRecord[] } | null;
-    return copy?.scores ? this.add(copy.scores) : false;
+    const copy = this.#sealer.open(sealed) as {
+      scores?: GameRecord[];
+      resets?: [name: string, at: number][];
+    } | null;
+    if (!copy?.scores) return false;
+    let changed = this.add(copy.scores);
+    for (const [name, at] of copy.resets ?? []) changed = this.reset(name, at) || changed;
+    return changed;
+  }
+
+  /** Games that ended up to this time, in seconds, no longer count for this player. */
+  reset(name: string, at: number): boolean {
+    const key = name.toLowerCase();
+    if ((this.#resets.get(key) ?? -1) >= at) return false;
+    this.#resets.set(key, at);
+    this.#sealed = null;
+    return true;
   }
 
   seal(): string {
-    this.#sealed ??= this.#sealer.seal({ scores: [...this.#games.values()] });
+    this.#sealed ??= this.#sealer.seal({
+      scores: [...this.#games.values()],
+      resets: [...this.#resets],
+    });
     return this.#sealed;
   }
 
@@ -63,6 +83,7 @@ export class Scores {
     for (const game of this.#games.values()) {
       for (const [name, role] of game.players) {
         const key = name.toLowerCase();
+        if (game.at <= (this.#resets.get(key) ?? -1)) continue;
         const friend = friends.findIndex((f) => f.name.toLowerCase() === key);
         if (friends.length > 0 && friend < 0) continue;
         let row = rows.get(key);
