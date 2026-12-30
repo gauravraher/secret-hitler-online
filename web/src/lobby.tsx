@@ -11,7 +11,7 @@ import {
   PRIVATE_ROOM,
   roomPath,
 } from '../../src/protocol.ts';
-import type { RoomState } from '../../src/protocol.ts';
+import type { Friend, RoomState } from '../../src/protocol.ts';
 import { store } from './connection.ts';
 import type { ConnectionState, GameConnection } from './connection.ts';
 import hero from './hero.svg?raw';
@@ -137,20 +137,12 @@ export function JoinRoom(props: {
 }) {
   const [profile, set] = useProfile();
   const [code, setCode] = useState(props.invitedTo ?? '');
-  const [passcode, setPasscode] = useState('');
-  const isPrivate = props.invitedTo === PRIVATE_ROOM;
-  const ready = isPrivate ? passcode.trim() !== '' : code.length >= CODE_LENGTH;
   return (
     <form
       class="pg in"
       onSubmit={(e) => {
         e.preventDefault();
-        props.connection.send({
-          type: 'join',
-          code,
-          ...profile,
-          ...(isPrivate ? { passcode } : {}),
-        });
+        props.connection.send({ type: 'join', code, ...profile });
       }}
     >
       <div>
@@ -158,31 +150,7 @@ export function JoinRoom(props: {
           Back
         </button>
       </div>
-      <h1>
-        {isPrivate
-          ? `${PRIVATE_ROOM} private room`
-          : props.invitedTo
-            ? `Join room ${props.invitedTo}`
-            : 'Join a room'}
-      </h1>
-      {isPrivate && (
-        <div>
-          <label for="passcode">Passcode</label>
-          <input
-            id="passcode"
-            maxLength={MAX_PASSCODE_LENGTH}
-            autocomplete="off"
-            autocapitalize="none"
-            spellcheck={false}
-            aria-describedby="passcode-help"
-            value={passcode}
-            onInput={(e) => setPasscode(e.currentTarget.value)}
-          />
-          <p id="passcode-help" class="m small-text">
-            Ask a friend in the group if you don’t have it.
-          </p>
-        </div>
-      )}
+      <h1>{props.invitedTo ? `Join room ${props.invitedTo}` : 'Join a room'}</h1>
       {!props.invitedTo && (
         <div>
           <label for="code">Room code</label>
@@ -209,8 +177,94 @@ export function JoinRoom(props: {
       )}
       <ProfileFields profile={profile} set={set} />
       <div class="end">
-        <button class="b" disabled={!profile.name.trim() || !ready}>
+        <button class="b" disabled={!profile.name.trim() || code.length < CODE_LENGTH}>
           Join room
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** First the passcode, then who you are. */
+export function JoinPrivateRoom(props: {
+  connection: GameConnection;
+  friends: Friend[] | null;
+  onBack: () => void;
+}) {
+  const { connection, friends } = props;
+  const [profile, set] = useProfile();
+  const [passcode, setPasscode] = useState('');
+  const [picked, setPicked] = useState<string | null>(null);
+  const [isGuest, setIsGuest] = useState(false);
+  const typesName = isGuest || friends?.length === 0;
+  const name = typesName ? profile.name : picked;
+  return (
+    <form
+      class="pg in"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!friends) connection.send({ type: 'enter', passcode });
+        else if (name) {
+          connection.send({ type: 'join', code: PRIVATE_ROOM, face: profile.face, name, passcode });
+        }
+      }}
+    >
+      <div>
+        <button
+          type="button"
+          class="t flush"
+          onClick={() => (isGuest ? setIsGuest(false) : props.onBack())}
+        >
+          Back
+        </button>
+      </div>
+      <h1>{friends && !typesName ? 'Who are you?' : `${PRIVATE_ROOM} private room`}</h1>
+      {!friends && (
+        <div>
+          <label for="passcode">Passcode</label>
+          <input
+            id="passcode"
+            maxLength={MAX_PASSCODE_LENGTH}
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck={false}
+            enterkeyhint="go"
+            aria-describedby="passcode-help"
+            value={passcode}
+            onInput={(e) => setPasscode(e.currentTarget.value)}
+          />
+          <p id="passcode-help" class="m small-text">
+            Ask a friend in the group if you don’t have it.
+          </p>
+        </div>
+      )}
+      {friends && !typesName && (
+        <>
+          <div class="seats friends">
+            {friends.map((f, i) => (
+              <button
+                key={f.name}
+                type="button"
+                class={`seat can${picked === f.name ? ' on' : ''}`}
+                aria-pressed={picked === f.name}
+                onClick={() => setPicked(f.name)}
+              >
+                <Face face={FACES + i} size={72} />
+                <span class="seat-name">{f.name}</span>
+              </button>
+            ))}
+          </div>
+          <div>
+            <button type="button" class="t flush underline" onClick={() => setIsGuest(true)}>
+              I’m not on the list
+            </button>
+          </div>
+        </>
+      )}
+      {friends && typesName && <ProfileFields profile={profile} set={set} />}
+      <div class="end">
+        <button class="b" disabled={friends ? !name?.trim() : !passcode.trim()}>
+          {!friends ? 'Continue' : typesName ? 'Join room' : picked ? `Join as ${picked}` : 'Pick yourself'}
         </button>
       </div>
     </form>

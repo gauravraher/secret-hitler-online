@@ -12,9 +12,9 @@ import { GameConnection, store } from './connection.ts';
 import type { ConnectionState } from './connection.ts';
 import { PRIVATE_ROOM, roomPath } from '../../src/protocol.ts';
 import { Game } from './game.tsx';
-import { AskForSeat, CreateRoom, Home, JoinRoom, Lobby } from './lobby.tsx';
+import { AskForSeat, CreateRoom, Home, JoinPrivateRoom, JoinRoom, Lobby } from './lobby.tsx';
 import { addSprite } from './sprite.ts';
-import { Face } from './ui.tsx';
+import { Face, Friends } from './ui.tsx';
 
 type Page = 'home' | 'create' | 'join';
 
@@ -81,6 +81,17 @@ function App() {
     );
   } else if (page === 'create') {
     screen = <CreateRoom connection={connection} onBack={() => setPage('home')} />;
+  } else if (page === 'join' && invite === PRIVATE_ROOM) {
+    screen = (
+      <JoinPrivateRoom
+        connection={connection}
+        friends={state.friends}
+        onBack={() => {
+          setInvite(null);
+          setPage('home');
+        }}
+      />
+    );
   } else if (page === 'join') {
     screen = (
       <JoinRoom
@@ -98,7 +109,7 @@ function App() {
   }
 
   return (
-    <>
+    <Friends.Provider value={state.friends ?? []}>
       {screen}
       {state.status !== 'online' && !room?.game && !state.movedAway && (
         <p class="offline" role="status">
@@ -113,7 +124,7 @@ function App() {
           </button>
         </div>
       )}
-    </>
+    </Friends.Provider>
   );
 }
 

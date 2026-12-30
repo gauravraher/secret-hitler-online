@@ -52,5 +52,9 @@ Set `NYE_PASSCODE` to open the private room at `/nye`. Friends who know the pass
 there; without the setting the room stays closed. Capitals and spaces don't count. Never put the
 passcode in this repository, which is public. A new passcode takes effect when the server restarts.
 
+The room can also know the friends by name and picture. Add a secret file called `nye-friends.txt` on
+Render, holding `[{"name": "Ada", "picture": "<WebP in base64>"}]`. It is sent only to people who
+typed the passcode, and must not be put in this repository either.
+
 Once the site has its own address, set `SITE_URL` to it, such as `https://example.com`. Search
 engines are then told to use it, and visitors to any other address are sent there.

@@ -29,6 +29,13 @@ export interface RoomMember {
   face: number;
 }
 
+/** Someone the private room already knows. Friend number n uses portrait FACES + n. */
+export interface Friend {
+  name: string;
+  /** A WebP picture in base64. */
+  picture: string;
+}
+
 export interface OpenSeat {
   id: string;
   name: string;
@@ -53,6 +60,8 @@ export interface RoomState {
 
 export type ClientMessage =
   | { type: 'create'; name: string; face?: number }
+  /** Unlocks the private room's list of friends, before picking who you are. */
+  | { type: 'enter'; passcode: string }
   /** The passcode is only for the private room. */
   | { type: 'join'; code: string; name: string; face?: number; passcode?: string }
   | { type: 'resume'; code: string; token: string; backup?: string }
@@ -91,6 +100,8 @@ export type ServerMessage =
   | { type: 'joined'; code: string; playerId: string; token: string }
   /** The game has started, but these players are away. Someone may ask for their own seat back. */
   | { type: 'openSeats'; code: string; seats: OpenSeat[] }
+  /** Only for people who have shown the private room's passcode. */
+  | { type: 'friends'; friends: Friend[] }
   | { type: 'seatAsked' }
   /** A sealed copy of the room for the browser to keep, in case the server restarts. */
   | { type: 'backup'; sealed: string }

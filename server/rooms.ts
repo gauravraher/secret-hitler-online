@@ -14,7 +14,7 @@ import {
 } from '../src/protocol.ts';
 import { chooseAction } from './botBrain.ts';
 import type { Sealer } from './seal.ts';
-import type { ErrorCode, RoomState, ServerMessage } from '../src/protocol.ts';
+import type { ErrorCode, Friend, RoomState, ServerMessage } from '../src/protocol.ts';
 
 export interface Connection {
   send(message: ServerMessage): void;
@@ -144,6 +144,7 @@ export class Rooms {
   readonly #sealer: Sealer | null;
   readonly #now: () => number;
   readonly #passcode: string;
+  readonly #friends: Friend[];
 
   constructor(
     limits: Partial<RoomLimits> = {},
@@ -151,7 +152,9 @@ export class Rooms {
     now: () => number = Date.now,
     /** Opens the private room. Without one, that room stays closed. */
     passcode = '',
+    friends: Friend[] = [],
   ) {
+    this.#friends = friends;
     this.#passcode = normalPasscode(passcode);
     this.#sealer = sealer;
     this.#limits = { ...DEFAULT_LIMITS, ...limits };
@@ -184,6 +187,12 @@ export class Rooms {
     };
     this.#rooms.set(room.code, room);
     return room;
+  }
+
+  /** Show the private room's friends to someone who knows the passcode. */
+  enter(passcode: unknown, connection: Connection): void {
+    this.#checkPasscode(passcode);
+    connection.send({ type: 'friends', friends: this.#friends });
   }
 
   join(
@@ -421,12 +430,19 @@ export class Rooms {
     return {
       id: randomUUID(),
       name,
-      face: freeFace(room, face),
+      face: this.#friendFace(room, name) ?? freeFace(room, face),
       token: newToken(),
       connection: null,
       disconnectedAt: null,
       bot: null,
     };
+  }
+
+  /** Friends are known by name in the private room, and always have their own picture. */
+  #friendFace(room: Room, name: string): number | null {
+    if (room.code !== PRIVATE_ROOM) return null;
+    const index = this.#friends.findIndex((f) => f.name.toLowerCase() === name.toLowerCase());
+    return index < 0 ? null : FACES + index;
   }
 
   #welcome(room: Room, member: Member, connection: Connection): void {
@@ -442,6 +458,7 @@ export class Rooms {
     member.connection = connection;
     member.disconnectedAt = null;
     connection.seated({ code: room.code, playerId: member.id });
+    if (room.code === PRIVATE_ROOM) connection.send({ type: 'friends', friends: this.#friends });
     // Anyone else asking for this seat is too late.
     for (const r of room.seatRequests) {
       if (r.playerId === member.id && r.connection !== connection) {

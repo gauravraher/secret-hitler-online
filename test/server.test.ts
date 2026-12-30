@@ -564,3 +564,32 @@ test('the private room stays closed without a passcode, and guesses run out', as
   await guesser.error('tooFast');
   expect(guesser.messages.some((m) => m.type === 'joined')).toBe(false);
 });
+
+test('friends of the private room get their picture, and only the passcode shows them', async () => {
+  const friends = [{ name: 'Ada', picture: 'AAAA' }, { name: 'Ben', picture: 'BBBB' }];
+  await restart({ ...OPTIONS, privatePasscode: 'open up', friends });
+  const listed = (c: Client) => c.until((all) => all.find((m) => m.type === 'friends'));
+
+  const stranger = await connect();
+  stranger.send({ type: 'enter', passcode: 'guess' });
+  await stranger.error('badPasscode');
+  stranger.send({ type: 'create', name: 'Ben' });
+  // Outside the private room, the same name is nobody special.
+  expect((await stranger.roomWhere(() => true)).members[0]!.face).toBeLessThan(10);
+  expect(stranger.messages.some((m) => m.type === 'friends')).toBe(false);
+
+  const ben = await connect();
+  ben.send({ type: 'enter', passcode: 'open up' });
+  expect(await listed(ben)).toEqual({ type: 'friends', friends });
+  ben.send({ type: 'join', code: 'NYE', name: 'ben', passcode: 'open up' });
+  const { code, token } = await ben.joined();
+  const guest = await connect();
+  guest.send({ type: 'join', code: 'NYE', name: 'Cy', face: 3, passcode: 'open up' });
+  const room = await guest.roomWhere((r) => r.members.length === 2);
+  expect(room.members.map((m) => m.face)).toEqual([11, 3]);
+
+  // A reload starts with no pictures, so they are sent again.
+  const again = await connect();
+  again.send({ type: 'resume', code, token });
+  await listed(again);
+});

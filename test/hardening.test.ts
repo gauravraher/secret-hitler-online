@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { createApp } from '../server/app.ts';
 import type { AppOptions } from '../server/app.ts';
+import { readFriends } from '../server/friends.ts';
 import { addressOf, RateLimiter } from '../server/limits.ts';
 import { cleanName } from '../server/rooms.ts';
 import { Sealer } from '../server/seal.ts';
@@ -122,4 +123,15 @@ test('search engines find the public pages, and never a room', async () => {
   expect(old.headers.get('location')).toBe('https://game.example//evil.example/room/BCDFG?a=1');
   expect((await moved.get('/healthz')).status).toBe(200);
   moved.app.close();
+});
+
+test('a damaged list of friends is skipped, and a wrapped one still works', async () => {
+  const file = join(await mkdtemp(join(tmpdir(), 'friends-')), 'list.txt');
+  expect(readFriends(file)).toEqual([]);
+  await writeFile(file, '[{"name":"Ada","picture":"AA\nBB"}]\n');
+  expect(readFriends(file)).toEqual([{ name: 'Ada', picture: 'AABB' }]);
+  for (const bad of ['', '{}', '[{"name":"Ada"}]', '[{"name":"Ada","picture":"\\"><b>"}]', '[{"name":"Ada","pic']) {
+    await writeFile(file, bad);
+    expect(readFriends(file)).toEqual([]);
+  }
 });

@@ -1,8 +1,10 @@
 // Small pieces shared by every screen.
+import { createContext } from 'preact';
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef } from 'preact/hooks';
+import { useContext, useEffect, useRef } from 'preact/hooks';
 import type { Party, Role } from '../../src/engine/index.ts';
-import type { RoomMember, RoomState } from '../../src/protocol.ts';
+import { FACES } from '../../src/protocol.ts';
+import type { Friend, RoomMember, RoomState } from '../../src/protocol.ts';
 import { ROLE_NAME } from './text.ts';
 
 export type IconName =
@@ -31,10 +33,20 @@ export function Icon({ name, size, label }: { name: IconName; size?: number; lab
   );
 }
 
+export const Friends = createContext<Friend[]>([]);
+
 export function Face({ face, size }: { face: number; size?: number }) {
+  const friend = useContext(Friends)[face - FACES];
+  if (friend) {
+    return (
+      <svg class="photo" viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
+        <image href={`data:image/webp;base64,${friend.picture}`} width="64" height="64" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
-      <use href={`#cs-p${face}`} />
+      <use href={`#cs-p${face % FACES}`} />
     </svg>
   );
 }

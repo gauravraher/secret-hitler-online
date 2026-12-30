@@ -6,7 +6,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
-import type { ServerMessage } from '../src/protocol.ts';
+import type { Friend, ServerMessage } from '../src/protocol.ts';
 import { parseAction } from './actions.ts';
 import { addressOf, DEFAULT_ADDRESS_LIMITS, RateLimiter } from './limits.ts';
 import type { AddressLimits } from './limits.ts';
@@ -67,6 +67,8 @@ export interface AppOptions {
   backupSecret?: string;
   /** Opens the private room. Without one, that room stays closed. */
   privatePasscode?: string;
+  /** Friends the private room already knows. */
+  friends?: Friend[];
   /** The main address, such as https://example.com, for search engines. */
   siteUrl?: string;
   /** Send visitors who use any other address to the main one. */
@@ -89,6 +91,7 @@ export function createApp(options: AppOptions): { server: Server; close(): void 
     new Sealer(options.backupSecret),
     Date.now,
     options.privatePasscode,
+    options.friends,
   );
   const perAddress = { ...DEFAULT_ADDRESS_LIMITS, ...options.addressLimits };
   const newConnections = new RateLimiter(perAddress.newConnections);
@@ -212,6 +215,13 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
     }
   };
 
+  const tryPasscode = (attempt: () => void) => {
+    if (!guard.mayTryPasscode()) {
+      throw new RoomError('tooFast', 'Too many wrong passcodes. Try again in 10 minutes.');
+    }
+    tryCode(attempt);
+  };
+
   const handle = (raw: string) => {
     let message: Record<string, unknown>;
     try {
@@ -228,12 +238,11 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
         rooms.create(message.name, message.face, connection);
         return guard.created();
       case 'join':
-        if (message.passcode !== undefined && !guard.mayTryPasscode()) {
-          throw new RoomError('tooFast', 'Too many wrong passcodes. Try again in 10 minutes.');
-        }
-        return tryCode(() =>
+        return (message.passcode === undefined ? tryCode : tryPasscode)(() =>
           rooms.join(message.code, message.name, message.face, connection, message.passcode),
         );
+      case 'enter':
+        return tryPasscode(() => rooms.enter(message.passcode, connection));
       case 'resume':
         // Gives nothing away: a wrong token and a missing room get the same answer.
         needNoSeat();
