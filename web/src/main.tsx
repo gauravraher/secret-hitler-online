@@ -11,10 +11,15 @@ import { useEffect, useState } from 'preact/hooks';
 import { GameConnection, store } from './connection.ts';
 import type { ConnectionState } from './connection.ts';
 import { PRIVATE_ROOM, roomPath } from '../../src/protocol.ts';
+import { ChatLayer } from './chat.tsx';
 import { Game } from './game.tsx';
+import { language, preferredLanguage, setLanguage, t } from './i18n.ts';
+import type { Language } from './i18n.ts';
 import { AskForSeat, CreateRoom, Home, JoinPrivateRoom, JoinRoom, Lobby } from './lobby.tsx';
+import { prepareSound } from './sound.ts';
 import { addSprite } from './sprite.ts';
 import { Face, Friends, Scores } from './ui.tsx';
+import { useSlowStart, WakingUp } from './waking.tsx';
 
 type Page = 'home' | 'create' | 'join';
 
@@ -32,6 +37,8 @@ function App() {
   const [state, setState] = useState(connection.state);
   const [page, setPage] = useState<Page>(invitedTo ? 'join' : 'home');
   const [invite, setInvite] = useState(invitedTo);
+  const [, setShownLanguage] = useState(language);
+  const isSlow = useSlowStart(state.status !== 'online');
   const { room, notice } = state;
 
   useEffect(() => {
@@ -63,20 +70,38 @@ function App() {
 
   useWakeLock(Boolean(room?.game));
 
+  const pickLanguage = (next: Language) => {
+    store.set('language', next);
+    void setLanguage(next).then(() => setShownLanguage(language));
+  };
+
+  const showsWaking = isSlow && !room && (state.isWaiting || (hadSeat && connection.seat !== null));
+
   let screen;
   if (state.movedAway) {
     screen = <MovedAway />;
   } else if (state.openSeats) {
     screen = <AskForSeat open={state.openSeats} connection={connection} />;
   } else if (room?.game) {
-    screen = <Game room={room} game={room.game} connection={connection} status={state.status} />;
+    screen = (
+      <Game
+        room={room}
+        game={room.game}
+        connection={connection}
+        state={state}
+        onLanguage={pickLanguage}
+      />
+    );
   } else if (room) {
-    screen = <Lobby room={room} connection={connection} />;
+    screen = <Lobby room={room} connection={connection} onLanguage={pickLanguage} />;
+  } else if (showsWaking) {
+    screen = (
+      <WakingUp onBack={state.isWaiting ? () => connection.cancelWaiting() : undefined} />
+    );
   } else if (hadSeat && connection.seat) {
     screen = (
       <main class="pg centered middle">
-        <h1>Taking you back to your seat</h1>
-        <p class="m">This can take up to a minute if the site was asleep.</p>
+        <h1>{t('Taking you back to your seat')}</h1>
       </main>
     );
   } else if (page === 'create') {
@@ -105,24 +130,37 @@ function App() {
       />
     );
   } else {
-    screen = <Home onCreate={() => setPage('create')} onJoin={() => setPage('join')} />;
+    screen = (
+      <Home
+        onCreate={() => setPage('create')}
+        onJoin={() => setPage('join')}
+        connection={connection}
+        onLanguage={pickLanguage}
+      />
+    );
   }
 
   return (
     <Friends.Provider value={state.friends ?? []}>
       <Scores.Provider value={room?.code === PRIVATE_ROOM ? state.scores : null}>
-        {screen}
+        <ChatLayer room={room} lines={state.chat} connection={connection}>
+          {screen}
+        </ChatLayer>
       </Scores.Provider>
-      {state.status !== 'online' && !room?.game && !state.movedAway && (
+      {state.status !== 'online' && !room?.game && !state.movedAway && !showsWaking && (
         <p class="offline" role="status">
-          {state.status === 'offline' ? 'Reconnecting…' : 'Connecting…'}
+          {isSlow && !room
+            ? t('Waking up the site…')
+            : state.status === 'offline'
+              ? t('Reconnecting…')
+              : t('Connecting…')}
         </p>
       )}
       {notice && (
         <div class="toast in" role="alert" key={notice.id}>
           <p>{notice.text}</p>
           <button class="t" onClick={() => connection.clearNotice()}>
-            Close
+            {t('Close')}
           </button>
         </div>
       )}
@@ -135,11 +173,11 @@ function MovedAway() {
   return (
     <main class="pg in centered middle">
       <Face face={face} size={110} />
-      <h1>Your seat is open somewhere else</h1>
-      <p>You can only play from one tab at a time. Moving here closes the other one.</p>
+      <h1>{t('Your seat is open somewhere else')}</h1>
+      <p>{t('You can only play from one tab at a time. Moving here closes the other one.')}</p>
       <div class="end">
         <button class="b" onClick={() => connection.takeBack()}>
-          Play here
+          {t('Play here')}
         </button>
       </div>
     </main>
@@ -172,4 +210,9 @@ function useWakeLock(on: boolean): void {
 }
 
 addSprite();
-render(<App />, document.getElementById('app')!);
+prepareSound();
+void setLanguage(preferredLanguage()).then(() => render(<App />, document.getElementById('app')!));
+if (import.meta.env.PROD) {
+  // Only makes the next visit faster, so the game does not mind if it is refused.
+  navigator.serviceWorker?.register('/sw.js').catch(() => {});
+}

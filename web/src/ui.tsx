@@ -5,7 +5,8 @@ import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import type { Party, Role } from '../../src/engine/index.ts';
 import { FACES } from '../../src/protocol.ts';
 import type { Friend, RoomMember, RoomState, ScoreRow } from '../../src/protocol.ts';
-import { ROLE_NAME } from './text.ts';
+import { t } from './i18n.ts';
+import { roleName } from './text.ts';
 
 export type IconName =
   | 'lib'
@@ -60,18 +61,18 @@ export function Scoreboard({ onReset }: { onReset?: (name: string) => void }) {
   if (!rows) return null;
   return (
     <section class="scoreboard">
-      <h2>Scoreboard</h2>
+      <h2>{t('Scoreboard')}</h2>
       {rows.length === 0 ? (
-        <p class="m">Your first finished game will show here.</p>
+        <p class="m">{t('Your first finished game will show here.')}</p>
       ) : (
         <table>
           <thead>
             <tr>
-              <th scope="col">Player</th>
-              <th scope="col">Games</th>
-              <th scope="col">Wins</th>
-              <th scope="col">Liberal</th>
-              <th scope="col">Fascist</th>
+              <th scope="col">{t('Player')}</th>
+              <th scope="col">{t('Games')}</th>
+              <th scope="col">{t('Wins')}</th>
+              <th scope="col">{t('Liberal')}</th>
+              <th scope="col">{t('Fascist')}</th>
             </tr>
           </thead>
           <tbody>
@@ -92,11 +93,11 @@ export function Scoreboard({ onReset }: { onReset?: (name: string) => void }) {
           </tbody>
         </table>
       )}
-      <p class="m small-text">Games count when people outnumber computer players.</p>
+      <p class="m small-text">{t('Games count when people outnumber computer players.')}</p>
       {onReset && rows.length > 0 && (
         <div>
           <button class="t flush underline" onClick={() => setResetting(true)}>
-            Reset a score
+            {t('Reset a score')}
           </button>
         </div>
       )}
@@ -114,10 +115,14 @@ function ResetSheet(props: {
 }) {
   const [picked, setPicked] = useState<string | null>(null);
   return (
-    <Sheet title={picked ? `Reset ${picked}’s score?` : 'Reset a score'} onClose={props.onClose}>
+    <Sheet title={picked ? t('Reset the score of {name}?', { name: picked }) : t('Reset a score')} onClose={props.onClose}>
       {picked ? (
         <div class="stack">
-          <p>{picked} starts again from zero. Nobody else’s score changes. You can’t undo this.</p>
+          <p>
+            {t('{name} starts again from zero. Nobody else’s score changes. You can’t undo this.', {
+              name: picked,
+            })}
+          </p>
           <button
             class="b"
             onClick={() => {
@@ -125,10 +130,10 @@ function ResetSheet(props: {
               props.onClose();
             }}
           >
-            Reset {picked}’s score
+            {t('Reset the score')}
           </button>
           <button class="b q" onClick={() => setPicked(null)}>
-            Go back
+            {t('Go back')}
           </button>
         </div>
       ) : (
@@ -138,7 +143,7 @@ function ResetSheet(props: {
               <Face face={r.face} size={40} />
               <span class="grow">{r.name}</span>
               <span class="m">
-                {r.liberalWins + r.fascistWins} of {r.games} won
+                {t('{wins} of {games} won', { wins: r.liberalWins + r.fascistWins, games: r.games })}
               </span>
             </button>
           ))}
@@ -170,9 +175,9 @@ export function RoleCard({ role, small }: { role: Role; small?: boolean }) {
   const party = roleParty(role);
   return (
     <div class={`card role-card ${partyClass(party)}${small ? ' small' : ''}`}>
-      <span class="card-title">{ROLE_NAME[role]}</span>
+      <span class="card-title">{roleName(role)}</span>
       <Icon name={role === 'hitler' ? 'key' : partyIcon(party)} />
-      <span class="card-note">{party === 'liberal' ? 'Liberal party' : 'Fascist party'}</span>
+      <span class="card-note">{party === 'liberal' ? t('Liberal party') : t('Fascist party')}</span>
     </div>
   );
 }
@@ -212,7 +217,7 @@ export function Sheet(props: { title: string; onClose: () => void; children: Com
         </h1>
         <form method="dialog">
           <button class="t" autofocus>
-            Close
+            {t('Close')}
           </button>
         </form>
       </div>

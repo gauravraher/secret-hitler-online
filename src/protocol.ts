@@ -12,6 +12,12 @@ export const CODE_LENGTH = 5;
 /** A friend group's own room, always at the same address and opened with a passcode. */
 export const PRIVATE_ROOM = 'NYE';
 export const MAX_PASSCODE_LENGTH = 40;
+export const MAX_WATCHERS = 20;
+export const MAX_CHAT_LENGTH = 160;
+/** The quick reactions. Messages carry the position in this list. */
+export const REACTIONS = ['👍', '👎', '😂', '😱', '🤔', '🤥', '👏', '🔥'];
+/** Time for each move, in seconds. Null is no limit. */
+export const TURN_TIMES = [null, 60, 120, 180];
 
 /** The address that opens a room. */
 export function roomPath(code: string): string {
@@ -57,9 +63,24 @@ export interface SeatRequest {
   playerId: string;
 }
 
+export interface Watcher {
+  id: string;
+  name: string;
+}
+
 export interface RoomState {
   code: string;
+  /** Your id, as a member or as a watcher. */
   you: string;
+  /** You are only watching, and see what everyone at the table can see. */
+  watching: boolean;
+  watchers: Watcher[];
+  /** Started as a practice game, so the screens explain each step. */
+  practice: boolean;
+  /** Time for each move, or null for no limit. */
+  turnSeconds: number | null;
+  /** Time left for the current move. Not a clock time, because clocks differ between devices. */
+  msLeft: number | null;
   members: RoomMember[];
   /** Only the host gets these: people asking to take back a seat on a new device. */
   seatRequests: SeatRequest[];
@@ -69,6 +90,17 @@ export interface RoomState {
 
 export type ClientMessage =
   | { type: 'create'; name: string; face?: number }
+  /** A game against the computer that starts at once. */
+  | { type: 'practice'; name: string; face?: number }
+  /** Follow the room that the last `openSeats` was about, without playing. */
+  | { type: 'watch' }
+  /** In the lobby: a watcher joins the players, or a player steps aside to watch. */
+  | { type: 'takeSeat' }
+  | { type: 'giveUpSeat' }
+  /** Host only, in the lobby. One of TURN_TIMES. */
+  | { type: 'setTimer'; seconds: number | null }
+  | { type: 'chat'; text: string }
+  | { type: 'react'; reaction: number }
   /** Unlocks the private room's list of friends, before picking who you are. */
   | { type: 'enter'; passcode: string }
   /** The passcode is only for the private room. */
@@ -108,11 +140,19 @@ export type ErrorCode =
   | 'tooFast'
   | 'serverFull';
 
+/** Fill the {gaps} in a message. Kept apart from it, so the browser can translate the message. */
+export type Values = Record<string, string | number>;
+
 export type ServerMessage =
   /** Sent once on create or join. The token lets this browser rejoin the same seat. */
   | { type: 'joined'; code: string; playerId: string; token: string }
-  /** The game has started, but these players are away. Someone may ask for their own seat back. */
-  | { type: 'openSeats'; code: string; seats: OpenSeat[] }
+  /**
+   * There is no free seat, because the game has started or the room is full. The person may watch,
+   * or ask for their own seat back if they are one of these absent players.
+   */
+  | { type: 'openSeats'; code: string; seats: OpenSeat[]; started: boolean }
+  /** Passed on to everyone in the room and never kept. Has either a text or a reaction. */
+  | { type: 'chat'; from: string; name: string; text?: string; reaction?: number }
   /** Only for people who have shown the private room's passcode. */
   | { type: 'friends'; friends: Friend[] }
   /**
@@ -123,9 +163,9 @@ export type ServerMessage =
   | { type: 'seatAsked' }
   /** A sealed copy of the room for the browser to keep, in case the server restarts. */
   | { type: 'backup'; sealed: string }
-  | { type: 'notice'; message: string }
+  | { type: 'notice'; message: string; values?: Values }
   | { type: 'state'; room: RoomState }
-  | { type: 'error'; code: ErrorCode; message: string }
+  | { type: 'error'; code: ErrorCode; message: string; values?: Values }
   /** The player is no longer in the room and should not try to resume. */
-  | { type: 'removed'; reason: 'kicked' | 'left' | 'replaced' }
+  | { type: 'removed'; reason: 'kicked' | 'left' | 'replaced' | 'closed' }
   | { type: 'pong' };
