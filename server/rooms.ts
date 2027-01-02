@@ -7,15 +7,19 @@ import {
   CODE_ALPHABET,
   CODE_LENGTH,
   FACES,
+  MAX_CHAT_LENGTH,
   MAX_NAME_LENGTH,
   MAX_PLAYERS,
+  MAX_WATCHERS,
   MIN_PLAYERS,
   PRIVATE_ROOM,
+  REACTIONS,
+  TURN_TIMES,
 } from '../src/protocol.ts';
 import { chooseAction } from './botBrain.ts';
 import { Scores } from './scores.ts';
 import { Sealer } from './seal.ts';
-import type { ErrorCode, Friend, RoomState, ServerMessage } from '../src/protocol.ts';
+import type { ErrorCode, Friend, RoomState, ServerMessage, Values } from '../src/protocol.ts';
 
 export interface Connection {
   send(message: ServerMessage): void;
@@ -40,6 +44,17 @@ interface BotState {
   timer: NodeJS.Timeout | null;
 }
 
+/** Someone who follows the game without a seat. Not in the backups: after a restart they come back in. */
+interface Spectator {
+  id: string;
+  name: string;
+  /** The portrait they asked for, in case they take a seat. */
+  face: unknown;
+  token: string;
+  connection: Connection | null;
+  disconnectedAt: number | null;
+}
+
 interface PendingSeat {
   id: string;
   playerId: string;
@@ -56,6 +71,11 @@ interface Room {
   justRestored: boolean;
   hostId: string;
   members: Member[];
+  watchers: Spectator[];
+  practice: boolean;
+  turnSeconds: number | null;
+  /** Runs out when the move of this step has taken too long. */
+  turn: { step: number; endsAt: number; timer: NodeJS.Timeout } | null;
   game: GameState | null;
   /** Tells this game apart from others on the scoreboard. */
   gameId: string;
@@ -73,6 +93,8 @@ interface Backup {
   members: { id: string; name: string; face: number; token: string; bot: boolean }[];
   game: GameState | null;
   gameId?: string;
+  practice?: boolean;
+  turnSeconds?: number | null;
 }
 
 export interface Seat {
@@ -82,9 +104,12 @@ export interface Seat {
 
 export class RoomError extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string) {
+  readonly values: Values | undefined;
+  /** Put changing parts in `values`, as {gaps} in the message, so browsers can translate it. */
+  constructor(code: ErrorCode, message: string, values?: Values) {
     super(message);
     this.code = code;
+    this.values = values;
   }
 }
 
@@ -100,7 +125,14 @@ export interface RoomLimits {
   backupMaxAgeMs: number;
   /** Computer players wait between these two times, so people can follow the game. */
   botDelayMs: [number, number];
+  /** How long a second of the turn timer lasts. Tests make it shorter. */
+  timerSecondMs: number;
 }
+
+/** Extra time for the first move, because everyone is still reading their role. */
+const FIRST_MOVE_EXTRA_S = 30;
+/** Beginners read the explanations while the computer players move. */
+const PRACTICE_BOT_SLOWDOWN = 1.6;
 
 const BOT_NAMES = [
   'Agnes', 'Bruno', 'Clara', 'Dmitri', 'Elsa', 'Felix', 'Greta', 'Hugo', 'Ida', 'Jasper',
@@ -115,6 +147,7 @@ const DEFAULT_LIMITS: RoomLimits = {
   emptyLobbyMs: 10 * 60_000,
   backupMaxAgeMs: 2 * 60 * 60_000,
   botDelayMs: [2000, 5000],
+  timerSecondMs: 1000,
 };
 
 export function cleanName(raw: unknown): string {
@@ -129,7 +162,9 @@ export function cleanName(raw: unknown): string {
     .trim();
   if (!name) throw new RoomError('badName', 'Enter a name.');
   if ([...name].length > MAX_NAME_LENGTH) {
-    throw new RoomError('badName', `Use at most ${MAX_NAME_LENGTH} characters for your name.`);
+    throw new RoomError('badName', 'Use at most {max} characters for your name.', {
+      max: MAX_NAME_LENGTH,
+    });
   }
   // The screens call each player "You" on their own phone.
   if (name.toLowerCase() === 'you') throw new RoomError('badName', 'Pick another name.');
@@ -152,6 +187,8 @@ export class Rooms {
   readonly #scores: Scores;
   /** Browsers whose own copy of the scores is in. Before that, a new copy could replace it. */
   readonly #sharedScores = new WeakSet<Connection>();
+  /** Who may watch which room. Given out after the code, and for the private room the passcode. */
+  readonly #offers = new WeakMap<Connection, { room: Room; name: string; face: unknown }>();
 
   constructor(
     limits: Partial<RoomLimits> = {},
@@ -182,6 +219,18 @@ export class Rooms {
     this.#addMember(this.#newRoom(this.#newCode()), name, face, connection);
   }
 
+  /** One person against the computer. The first game teaches the basics: a Liberal who goes first. */
+  practice(rawName: unknown, face: unknown, connection: Connection): void {
+    this.create(rawName, face, connection);
+    const room = [...this.#rooms.values()].at(-1)!;
+    room.practice = true;
+    while (room.members.length < MIN_PLAYERS) this.#seatBot(room);
+    const you = room.hostId;
+    this.#deal(room, (game) =>
+      game.presidentId === you && game.players.some((p) => p.id === you && p.role === 'liberal'),
+    );
+  }
+
   #newRoom(code: string): Room {
     const room: Room = {
       code,
@@ -190,6 +239,10 @@ export class Rooms {
       justRestored: false,
       hostId: '',
       members: [],
+      watchers: [],
+      practice: false,
+      turnSeconds: null,
+      turn: null,
       game: null,
       gameId: '',
       seatRequests: [],
@@ -224,7 +277,11 @@ export class Rooms {
     this.#showScores();
     // Everyone is told, so no score disappears quietly.
     for (const m of room.members) {
-      m.connection?.send({ type: 'notice', message: `The host reset ${row.name}’s score.` });
+      m.connection?.send({
+        type: 'notice',
+        message: 'The host reset {name}’s score.',
+        values: { name: row.name },
+      });
     }
   }
 
@@ -275,22 +332,18 @@ export class Rooms {
       isPrivate && !this.#rooms.has(PRIVATE_ROOM)
         ? this.#newRoom(PRIVATE_ROOM)
         : this.#find(rawCode);
-    if (room.game) {
+    // A person always matters more than a computer player.
+    const isFull = room.members.length >= MAX_PLAYERS;
+    const spare = isFull ? room.members.findLast((m) => m.bot) : null;
+    if (room.game || (isFull && !spare)) {
       const seats = room.members
-        .filter((m) => !isPresent(m))
+        .filter((m) => room.game && !isPresent(m))
         .map(({ id, name, face: seatFace }) => ({ id, name, face: seatFace }));
-      if (seats.length === 0) {
-        throw new RoomError('gameInProgress', 'That game has already started.');
-      }
-      connection.send({ type: 'openSeats', code: room.code, seats });
+      this.#offers.set(connection, { room, name, face });
+      connection.send({ type: 'openSeats', code: room.code, seats, started: room.game !== null });
       return;
     }
-    // A person always matters more than a computer player.
-    const spare = room.members.length >= MAX_PLAYERS ? room.members.findLast((m) => m.bot) : null;
-    if (room.members.length >= MAX_PLAYERS && !spare) {
-      throw new RoomError('roomFull', `That room already has ${MAX_PLAYERS} players.`);
-    }
-    if (room.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
+    if (isNameTaken(room, name)) {
       throw new RoomError('nameTaken', 'Someone in the room already has that name.');
     }
     if (spare) room.members = room.members.filter((m) => m !== spare);
@@ -301,14 +354,111 @@ export class Rooms {
     const room = this.#hostRoom(seat);
     if (room.game) throw new RoomError('notAllowed', 'You can only add players in the lobby.');
     if (room.members.length >= MAX_PLAYERS) {
-      throw new RoomError('roomFull', `The room already has ${MAX_PLAYERS} players.`);
+      throw new RoomError('roomFull', 'The room already has {max} players.', { max: MAX_PLAYERS });
     }
-    const taken = new Set(room.members.map((m) => m.name.toLowerCase()));
+    this.#seatBot(room);
+    this.#changed(room);
+  }
+
+  #seatBot(room: Room): void {
+    const taken = new Set([...room.members, ...room.watchers].map((m) => m.name.toLowerCase()));
     const names = BOT_NAMES.filter((n) => !taken.has(n.toLowerCase()));
     const member = this.#newMember(room, names[randomInt(names.length)]!, null);
     member.bot = { step: -1, timer: null };
     room.members.push(member);
+  }
+
+  /** Follow a room this connection was just told about. */
+  watch(connection: Connection): void {
+    const offer = this.#offers.get(connection);
+    const room = offer && this.#rooms.get(offer.room.code);
+    if (!offer || room !== offer.room) {
+      throw new RoomError('noRoom', 'No room has that code. Check it and try again.');
+    }
+    if (room.watchers.length >= MAX_WATCHERS) {
+      throw new RoomError('roomFull', 'Too many people are watching already.');
+    }
+    this.#offers.delete(connection);
+    this.forget(connection);
+    this.#addWatcher(room, offer.name, offer.face, newToken(), connection);
+  }
+
+  #addWatcher(room: Room, name: string, face: unknown, token: string, connection: Connection): void {
+    const watcher: Spectator = {
+      id: randomUUID(),
+      name: freeName(room, name),
+      face,
+      token,
+      connection: null,
+      disconnectedAt: null,
+    };
+    room.watchers.push(watcher);
+    this.#welcome(room, watcher, connection);
+    this.#sit(room, watcher, connection);
+  }
+
+  /** A watcher joins the next game. */
+  takeSeat(seat: Seat): void {
+    const room = this.#rooms.get(seat.code);
+    const watcher = room?.watchers.find((w) => w.id === seat.playerId);
+    if (!room || !watcher?.connection) throw new RoomError('notInRoom', 'You are not in a room.');
+    if (room.game) throw new RoomError('notAllowed', 'You can join when this game is over.');
+    const isFull = room.members.length >= MAX_PLAYERS;
+    const spare = isFull ? room.members.findLast((m) => m.bot) : null;
+    if (isFull && !spare) {
+      throw new RoomError('roomFull', 'The room already has {max} players.', { max: MAX_PLAYERS });
+    }
+    if (spare) room.members = room.members.filter((m) => m !== spare);
+    room.watchers = room.watchers.filter((w) => w !== watcher);
+    this.#addMember(room, watcher.name, watcher.face, watcher.connection);
+  }
+
+  /** A player sits out, for example so that someone else can play. */
+  giveUpSeat(seat: Seat): void {
+    const { room, member } = this.#seated(seat);
+    if (room.game) throw new RoomError('notAllowed', 'You can only do that in the lobby.');
+    if (!room.members.some((m) => m !== member && !m.bot)) {
+      throw new RoomError('notAllowed', 'Someone has to stay at the table.');
+    }
+    if (room.watchers.length >= MAX_WATCHERS) {
+      throw new RoomError('roomFull', 'Too many people are watching already.');
+    }
+    this.#removeMember(room, member.id);
+    this.#addWatcher(room, member.name, member.face, member.token, member.connection!);
+  }
+
+  setTimer(seat: Seat, seconds: unknown): void {
+    const room = this.#hostRoom(seat);
+    if (room.game) throw new RoomError('notAllowed', 'You can only do that in the lobby.');
+    if (!TURN_TIMES.includes(seconds as number | null)) {
+      throw new RoomError('badMessage', 'That message could not be read.');
+    }
+    room.turnSeconds = seconds as number | null;
     this.#changed(room);
+  }
+
+  chat(seat: Seat, raw: unknown): void {
+    const text = cleanLine(typeof raw === 'string' ? raw.slice(0, MAX_CHAT_LENGTH * 4) : '');
+    if (text) this.#say(seat, { text: [...text].slice(0, MAX_CHAT_LENGTH).join('') });
+  }
+
+  react(seat: Seat, reaction: unknown): void {
+    if (typeof reaction !== 'number' || !REACTIONS[reaction]) {
+      throw new RoomError('badMessage', 'That message could not be read.');
+    }
+    this.#say(seat, { reaction });
+  }
+
+  /** Pass a message on to everyone in the room. Nothing is kept. */
+  #say(seat: Seat, what: { text: string } | { reaction: number }): void {
+    const room = this.#rooms.get(seat.code);
+    const from = room && [...room.members, ...room.watchers].find((p) => p.id === seat.playerId);
+    if (!room || !from) throw new RoomError('notInRoom', 'You are not in a room.');
+    const refusal = whySilent(room.game, from.id);
+    if (refusal) throw new RoomError('notAllowed', refusal);
+    for (const p of [...room.members, ...room.watchers]) {
+      p.connection?.send({ type: 'chat', from: from.id, name: from.name, ...what });
+    }
   }
 
   /** Take back a seat after a dropped connection, a reload or a closed tab. */
@@ -316,7 +466,9 @@ export class Rooms {
     this.#restore(normalCode(rawCode), backup);
     const room = this.#rooms.get(normalCode(rawCode));
     const member =
-      typeof token === 'string' ? room?.members.find((m) => sameToken(m.token, token)) : undefined;
+      typeof token === 'string' && room
+        ? [...room.members, ...room.watchers].find((m) => sameToken(m.token, token))
+        : undefined;
     if (!room || !member) {
       throw new RoomError('sessionExpired', 'That room has closed or your seat was given up.');
     }
@@ -365,7 +517,8 @@ export class Rooms {
     for (const m of room.members) {
       m.connection?.send({
         type: 'notice',
-        message: `The host moved ${member.name}’s seat to a new device.`,
+        message: 'The host moved {name}’s seat to a new device.',
+        values: { name: member.name },
       });
     }
   }
@@ -381,7 +534,8 @@ export class Rooms {
 
   disconnect(seat: Seat, connection: Connection): void {
     const room = this.#rooms.get(seat.code);
-    const member = room?.members.find((m) => m.id === seat.playerId);
+    const member =
+      room && [...room.members, ...room.watchers].find((m) => m.id === seat.playerId);
     // A newer connection may already hold the seat.
     if (!room || !member || member.connection !== connection) return;
     member.connection = null;
@@ -393,12 +547,21 @@ export class Rooms {
     const room = this.#hostRoom(seat);
     if (room.game) throw new RoomError('notAllowed', 'The game has already started.');
     if (room.members.length < MIN_PLAYERS) {
-      throw new RoomError('notEnoughPlayers', `You need at least ${MIN_PLAYERS} players.`);
+      throw new RoomError('notEnoughPlayers', 'You need at least {min} players.', {
+        min: MIN_PLAYERS,
+      });
     }
-    room.game = createGame({
-      players: room.members.map(({ id, name }) => ({ id, name })),
-      seed: randomBytes(16).toString('hex'),
-    });
+    this.#deal(room);
+  }
+
+  /** Start a game, dealing again until it is one we want. */
+  #deal(room: Room, wanted: (game: GameState) => boolean = () => true): void {
+    do {
+      room.game = createGame({
+        players: room.members.map(({ id, name }) => ({ id, name })),
+        seed: randomBytes(16).toString('hex'),
+      });
+    } while (!wanted(room.game));
     room.gameId = randomBytes(6).toString('base64url');
     this.#changed(room);
   }
@@ -434,6 +597,11 @@ export class Rooms {
 
   kick(seat: Seat, playerId: unknown): void {
     const room = this.#hostRoom(seat);
+    const watcher = room.watchers.find((w) => w.id === playerId);
+    if (watcher) {
+      watcher.connection?.send({ type: 'removed', reason: 'kicked' });
+      return this.#removeWatcher(room, watcher);
+    }
     if (room.game) throw new RoomError('notAllowed', 'You can only remove players in the lobby.');
     const target = room.members.find((m) => m.id === playerId);
     if (!target || target.id === seat.playerId) {
@@ -443,7 +611,18 @@ export class Rooms {
     this.#removeMember(room, target.id);
   }
 
+  #removeWatcher(room: Room, watcher: Spectator): void {
+    room.watchers = room.watchers.filter((w) => w !== watcher);
+    this.#broadcast(room);
+  }
+
   leave(seat: Seat): void {
+    const watched = this.#rooms.get(seat.code);
+    const watcher = watched?.watchers.find((w) => w.id === seat.playerId);
+    if (watched && watcher) {
+      watcher.connection?.send({ type: 'removed', reason: 'left' });
+      return this.#removeWatcher(watched, watcher);
+    }
     const { room, member } = this.#seated(seat);
     if (room.game && getView(room.game, null).phase !== 'gameOver') {
       throw new RoomError('notAllowed', 'You can leave once the game is over.');
@@ -453,7 +632,13 @@ export class Rooms {
   }
 
   close(): void {
-    for (const room of this.#rooms.values()) stopBots(room);
+    for (const room of this.#rooms.values()) stopClocks(room);
+  }
+
+  #delete(room: Room): void {
+    stopClocks(room);
+    this.#rooms.delete(room.code);
+    for (const w of room.watchers) w.connection?.send({ type: 'removed', reason: 'closed' });
   }
 
   /** Drop abandoned seats and rooms, and replace a missing host. Call this every so often. */
@@ -463,10 +648,13 @@ export class Rooms {
       if (room.members.some((m) => m.connection)) room.lastActive = now;
       const keepFor = room.game ? this.#limits.emptyRoomMs : this.#limits.emptyLobbyMs;
       if (now - room.lastActive > keepFor) {
-        stopBots(room);
-        this.#rooms.delete(room.code);
+        this.#delete(room);
         continue;
       }
+      const strays = room.watchers.filter(
+        (w) => w.disconnectedAt !== null && now - w.disconnectedAt > this.#limits.lobbyGraceMs,
+      );
+      for (const w of strays) this.#removeWatcher(room, w);
       // With nobody connected, keep every seat until the room itself expires.
       const connected = room.members.find((m) => m.connection);
       if (!connected) continue;
@@ -511,7 +699,7 @@ export class Rooms {
     return index < 0 ? null : FACES + index;
   }
 
-  #welcome(room: Room, member: Member, connection: Connection): void {
+  #welcome(room: Room, member: Member | Spectator, connection: Connection): void {
     connection.send({
       type: 'joined',
       code: room.code,
@@ -520,7 +708,7 @@ export class Rooms {
     });
   }
 
-  #sit(room: Room, member: Member, connection: Connection): void {
+  #sit(room: Room, member: Member | Spectator, connection: Connection): void {
     member.connection = connection;
     member.disconnectedAt = null;
     connection.seated({ code: room.code, playerId: member.id });
@@ -544,8 +732,7 @@ export class Rooms {
   #removeMember(room: Room, id: string): void {
     room.members = room.members.filter((m) => m.id !== id);
     if (room.members.every((m) => m.bot)) {
-      stopBots(room);
-      this.#rooms.delete(room.code);
+      this.#delete(room);
       return;
     }
     if (room.hostId === id) {
@@ -566,7 +753,7 @@ export class Rooms {
     if (current && (current.id !== backup.id || current.revision >= backup.revision)) return;
     if (!current && this.#rooms.size >= this.#limits.maxRooms) return;
     const connections = new Map(current?.members.map((m) => [m.id, m.connection]));
-    if (current) stopBots(current);
+    if (current) stopClocks(current);
     const now = this.#now();
     this.#rooms.set(code, {
       code,
@@ -580,6 +767,10 @@ export class Rooms {
         disconnectedAt: connections.get(m.id) || m.bot ? null : now,
         bot: m.bot ? { step: -1, timer: null } : null,
       })),
+      watchers: current?.watchers ?? [],
+      practice: backup.practice ?? false,
+      turnSeconds: backup.turnSeconds ?? null,
+      turn: null,
       game: backup.game,
       gameId: backup.gameId ?? backup.id,
       seatRequests: current?.seatRequests ?? [],
@@ -607,6 +798,8 @@ export class Rooms {
         })),
         game: room.game,
         gameId: room.gameId,
+        practice: room.practice,
+        turnSeconds: room.turnSeconds,
       };
       const sealed = this.#sealer.seal(backup);
       for (const m of room.members) m.connection?.send({ type: 'backup', sealed });
@@ -617,15 +810,55 @@ export class Rooms {
 
   #broadcast(room: Room): void {
     room.lastActive = this.#now();
-    for (const m of room.members) {
-      m.connection?.send({ type: 'state', room: this.#stateFor(room, m) });
+    this.#startTurn(room);
+    for (const p of [...room.members, ...room.watchers]) {
+      p.connection?.send({ type: 'state', room: this.#stateFor(room, p.id) });
     }
     this.#wakeBots(room);
   }
 
+  /** Start the clock when the game moves on. It stands still while nobody is here. */
+  #startTurn(room: Room): void {
+    const { game, turnSeconds } = room;
+    const isOn = game && turnSeconds && !game.winner && room.members.some((m) => m.connection);
+    if (isOn && room.turn?.step === game.step) return;
+    stopTurn(room);
+    if (!isOn) return;
+    const seconds = turnSeconds + (game.step === 0 ? FIRST_MOVE_EXTRA_S : 0);
+    const ms = seconds * this.#limits.timerSecondMs;
+    room.turn = {
+      step: game.step,
+      endsAt: Date.now() + ms,
+      timer: setTimeout(() => this.#timeUp(room), ms),
+    };
+  }
+
+  /** The computer moves for everyone the game is still waiting for. */
+  #timeUp(room: Room): void {
+    room.turn = null;
+    if (!room.game) return;
+    const names: string[] = [];
+    for (const id of getView(room.game, null).waitingOn) {
+      const member = room.members.find((m) => m.id === id);
+      const next = computerMove(room.game, id);
+      if (!next) continue;
+      room.game = next;
+      if (member && !member.bot) names.push(member.name);
+    }
+    this.#changed(room);
+    if (names.length === 0) return;
+    for (const p of [...room.members, ...room.watchers]) {
+      p.connection?.send({
+        type: 'notice',
+        message: 'Time ran out, so the computer moved for {names}.',
+        values: { names: names.join(', ') },
+      });
+    }
+  }
+
   /** Give each computer player that the game is waiting for one move, after a short think. */
   #wakeBots(room: Room): void {
-    if (!room.game) return stopBots(room);
+    if (!room.game) return stopClocks(room);
     // With nobody watching, the game waits for people to come back.
     if (!room.members.some((m) => m.connection)) return;
     for (const member of room.members) {
@@ -636,7 +869,8 @@ export class Rooms {
       if (bot.timer) clearTimeout(bot.timer);
       bot.step = view.step;
       const [min, max] = this.#limits.botDelayMs;
-      bot.timer = setTimeout(() => this.#playBot(room, member), min + Math.random() * (max - min));
+      const wait = (min + Math.random() * (max - min)) * (room.practice ? PRACTICE_BOT_SLOWDOWN : 1);
+      bot.timer = setTimeout(() => this.#playBot(room, member), wait);
     }
   }
 
@@ -648,29 +882,22 @@ export class Rooms {
       bot.step = -1; // Think again when someone is back.
       return;
     }
-    const view = getView(room.game, member.id);
-    if (view.step !== thoughtOf) return;
-    // This runs on a timer, where an error would stop the whole server.
-    let action = null;
-    let result = null;
-    try {
-      action = chooseAction(view);
-      result = action && applyAction(room.game, member.id, action);
-    } catch (error) {
-      console.error('A computer player failed:', error);
-    }
-    if (!result?.ok) {
-      console.error('A computer player had no valid move:', view.phase, action);
-      return;
-    }
-    room.game = result.state;
+    if (room.game.step !== thoughtOf) return;
+    const next = computerMove(room.game, member.id);
+    if (!next) return;
+    room.game = next;
     this.#changed(room);
   }
 
-  #stateFor(room: Room, viewer: Member): RoomState {
+  #stateFor(room: Room, viewerId: string): RoomState {
     return {
       code: room.code,
-      you: viewer.id,
+      you: viewerId,
+      watching: room.watchers.some((w) => w.id === viewerId),
+      watchers: room.watchers.filter((w) => w.connection).map(({ id, name }) => ({ id, name })),
+      practice: room.practice,
+      turnSeconds: room.turnSeconds,
+      msLeft: room.turn && Math.max(0, room.turn.endsAt - Date.now()),
       members: room.members.map((m) => ({
         id: m.id,
         name: m.name,
@@ -680,10 +907,10 @@ export class Rooms {
         face: m.face,
       })),
       seatRequests:
-        viewer.id === room.hostId
+        viewerId === room.hostId
           ? room.seatRequests.map(({ id, playerId }) => ({ id, playerId }))
           : [],
-      game: room.game ? getView(room.game, viewer.id) : null,
+      game: room.game ? getView(room.game, viewerId) : null,
     };
   }
 
@@ -727,13 +954,74 @@ function isPresent(member: Member): boolean {
   return member.bot !== null || member.connection !== null;
 }
 
-function stopBots(room: Room): void {
+function stopTurn(room: Room): void {
+  clearTimeout(room.turn?.timer);
+  room.turn = null;
+}
+
+function stopClocks(room: Room): void {
+  stopTurn(room);
   for (const { bot } of room.members) {
     if (!bot) continue;
     if (bot.timer) clearTimeout(bot.timer);
     bot.timer = null;
     bot.step = -1;
   }
+}
+
+/** The game after the computer has moved for this seat, or null if it found no move. */
+function computerMove(game: GameState, playerId: string): GameState | null {
+  const view = getView(game, playerId);
+  // This runs on a timer, where an error would stop the whole server.
+  try {
+    const action = chooseAction(view);
+    const result = action && applyAction(game, playerId, action);
+    if (result?.ok) return result.state;
+    console.error('The computer had no valid move:', view.phase, action);
+  } catch (error) {
+    console.error('The computer failed to move:', error);
+  }
+  return null;
+}
+
+/** Why this person may not chat or react now, or null if they may. */
+function whySilent(game: GameState | null, id: string): string | null {
+  if (!game || game.winner) return null;
+  const player = game.players.find((p) => p.id === id);
+  if (!player) return 'You can chat when this game is over.';
+  if (!player.alive) return 'You are out, so please stay silent until the game is over.';
+  const inSession = ['presidentLegislation', 'chancellorLegislation', 'vetoDecision'];
+  if (inSession.includes(game.phase) && (id === game.presidentId || id === game.chancellorId)) {
+    return 'The President and Chancellor can’t talk while they choose a policy.';
+  }
+  return null;
+}
+
+/** One line of text without control or invisible characters, or piles of accents. */
+function cleanLine(raw: string): string {
+  return (
+    raw
+      .normalize('NFKC')
+      // Joiners hold some emoji together, so they may stay.
+      .replace(/(?!\u200d)[\p{C}\s]+/gu, ' ')
+      .replace(/(\p{M}{2})\p{M}+/gu, '$1')
+      .trim()
+  );
+}
+
+function isNameTaken(room: Room, name: string): boolean {
+  return [...room.members, ...room.watchers].some(
+    (p) => p.name.toLowerCase() === name.toLowerCase(),
+  );
+}
+
+/** The name itself, or with a number if someone in the room has it. */
+function freeName(room: Room, name: string): string {
+  let free = name;
+  for (let n = 2; isNameTaken(room, free); n++) {
+    free = `${[...name].slice(0, MAX_NAME_LENGTH - 3).join('')} ${n}`;
+  }
+  return free;
 }
 
 function normalCode(raw: unknown): string {

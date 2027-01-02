@@ -1,6 +1,6 @@
 // The web server: serves the built site and carries live play over WebSockets.
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
@@ -194,6 +194,7 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
   let isFirst = true;
   /** It was sent the friends, so it may answer with its copy of the scoreboard. */
   let owesScores = false;
+  const chatter = new RateLimiter({ max: 8, windowMs: 10_000 });
 
   const connection: Connection = {
     send(message: ServerMessage) {
@@ -253,6 +254,29 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
         }
         rooms.create(message.name, message.face, connection);
         return guard.created();
+      case 'practice':
+        needNoSeat();
+        if (!guard.mayCreate()) {
+          throw new RoomError('tooFast', 'You have made many rooms. Try again in a few minutes.');
+        }
+        rooms.practice(message.name, message.face, connection);
+        return guard.created();
+      case 'watch':
+        needNoSeat();
+        return rooms.watch(connection);
+      case 'takeSeat':
+        return rooms.takeSeat(needSeat());
+      case 'giveUpSeat':
+        return rooms.giveUpSeat(needSeat());
+      case 'setTimer':
+        return rooms.setTimer(needSeat(), message.seconds);
+      case 'chat':
+      case 'react':
+        if (chatter.isOver('')) throw new RoomError('tooFast', 'Slow down a little.');
+        chatter.add('');
+        return message.type === 'chat'
+          ? rooms.chat(needSeat(), message.text)
+          : rooms.react(needSeat(), message.reaction);
       case 'join':
         return (message.passcode === undefined ? tryCode : tryPasscode)(() =>
           rooms.join(message.code, message.name, message.face, connection, message.passcode),
@@ -317,7 +341,12 @@ function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {
       handle(data.toString());
     } catch (error) {
       if (error instanceof RoomError) {
-        connection.send({ type: 'error', code: error.code, message: error.message });
+        connection.send({
+          type: 'error',
+          code: error.code,
+          message: error.message,
+          values: error.values,
+        });
       } else {
         console.error('Message failed:', error);
         connection.send({
@@ -404,6 +433,26 @@ async function serve(options: AppOptions, req: IncomingMessage, res: ServerRespo
       return;
     }
   }
+  const headers = {
+    ...SECURITY_HEADERS,
+    'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
+    ...(isPublic && site ? { Link: `<${site.origin}${path}>; rel="canonical"` } : {}),
+    ...(isPage && !isPublic ? { 'X-Robots-Tag': 'noindex' } : {}),
+    // Vite puts a content hash in the names under /assets.
+    'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+  };
+  if (extname(file) === '.html') {
+    // Link previews need the whole address of the picture, which only the server knows.
+    const html = (await readFile(file, 'utf8')).replaceAll(
+      'content="/',
+      `content="${site?.origin ?? ''}/`,
+    );
+    const body = Buffer.from(html);
+    // Tells our own pages apart from the one Render shows while the site wakes up. See web/public/sw.js.
+    res.writeHead(200, { ...headers, 'Content-Length': body.length, 'X-Weasels': '1' });
+    res.end(req.method === 'HEAD' ? undefined : body);
+    return;
+  }
   // Safari only plays video from servers that can send part of a file.
   const range = byteRange(req.headers.range, found.size);
   if (range === 'outside') {
@@ -412,15 +461,10 @@ async function serve(options: AppOptions, req: IncomingMessage, res: ServerRespo
   }
   const { start, end } = range ?? { start: 0, end: found.size - 1 };
   res.writeHead(range ? 206 : 200, {
-    ...SECURITY_HEADERS,
-    'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
+    ...headers,
     'Content-Length': end - start + 1,
     'Accept-Ranges': 'bytes',
     ...(range ? { 'Content-Range': `bytes ${start}-${end}/${found.size}` } : {}),
-    ...(isPublic && site ? { Link: `<${site.origin}${path}>; rel="canonical"` } : {}),
-    ...(isPage && !isPublic ? { 'X-Robots-Tag': 'noindex' } : {}),
-    // Vite puts a content hash in the names under /assets.
-    'Cache-Control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
   if (req.method === 'HEAD') res.end();
   else {
