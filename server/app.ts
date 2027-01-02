@@ -10,8 +10,9 @@ import type { Friend, ServerMessage } from '../src/protocol.ts';
 import { parseAction } from './actions.ts';
 import { addressOf, DEFAULT_ADDRESS_LIMITS, RateLimiter } from './limits.ts';
 import type { AddressLimits } from './limits.ts';
-import { RoomError, Rooms } from './rooms.ts';
+import { normalPasscode, RoomError, Rooms } from './rooms.ts';
 import type { Connection, RoomLimits, Seat } from './rooms.ts';
+import { Scores } from './scores.ts';
 import { Sealer } from './seal.ts';
 
 const MIME: Record<string, string> = {
@@ -92,6 +93,7 @@ export function createApp(options: AppOptions): { server: Server; close(): void 
     Date.now,
     options.privatePasscode,
     options.friends,
+    scoreboard(options),
   );
   const perAddress = { ...DEFAULT_ADDRESS_LIMITS, ...options.addressLimits };
   const newConnections = new RateLimiter(perAddress.newConnections);
@@ -171,6 +173,17 @@ export function createApp(options: AppOptions): { server: Server; close(): void 
       server.closeIdleConnections();
     },
   };
+}
+
+/**
+ * Scores must outlive every restart, so they never depend on a key that is made up at the start.
+ * Without a lasting secret, the passcode locks them: whoever holds a copy knows it anyway.
+ */
+function scoreboard({ backupSecret, privatePasscode }: AppOptions): Scores {
+  const byPasscode = new Sealer(
+    privatePasscode ? `scores ${normalPasscode(privatePasscode)}` : undefined,
+  );
+  return backupSecret ? new Scores(new Sealer(backupSecret), byPasscode) : new Scores(byPasscode);
 }
 
 function attach(ws: WebSocket, rooms: Rooms, guard: Guard): void {

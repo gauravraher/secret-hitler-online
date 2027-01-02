@@ -160,9 +160,10 @@ export class Rooms {
     /** Opens the private room. Without one, that room stays closed. */
     passcode = '',
     friends: Friend[] = [],
+    scores = new Scores(new Sealer(undefined)),
   ) {
     this.#friends = friends;
-    this.#scores = new Scores(sealer ?? new Sealer(undefined));
+    this.#scores = scores;
     this.#passcode = normalPasscode(passcode);
     this.#sealer = sealer;
     this.#limits = { ...DEFAULT_LIMITS, ...limits };
@@ -204,11 +205,13 @@ export class Rooms {
     connection.send({ type: 'friends', friends: this.#friends });
   }
 
-  /** Take in a friend's copy of the scoreboard, and show the result. */
+  /** Take in a friend's copies of the scoreboard, and show the result. */
   shareScores(sealed: unknown, connection: Connection): void {
-    const isNews = this.#scores.merge(sealed);
+    const copies = Array.isArray(sealed) ? sealed.slice(0, 10) : sealed === undefined ? [] : [sealed];
+    const merged = copies.map((copy) => this.#scores.merge(copy));
+    const isNews = merged.includes(true);
     this.#sharedScores.add(connection);
-    this.#sendScores(connection);
+    this.#sendScores(connection, merged.flatMap((result, i) => (result === null ? [i] : [])));
     if (isNews) this.#showScores(connection);
   }
 
@@ -225,9 +228,9 @@ export class Rooms {
     }
   }
 
-  #sendScores(connection: Connection): void {
+  #sendScores(connection: Connection, unread?: number[]): void {
     const rows = this.#scores.rows(this.#friends);
-    connection.send({ type: 'scores', rows, sealed: this.#scores.seal() });
+    connection.send({ type: 'scores', rows, sealed: this.#scores.seal(), unread });
   }
 
   #showScores(except?: Connection): void {
@@ -738,7 +741,7 @@ function normalCode(raw: unknown): string {
 }
 
 /** Phones add capitals and spaces while typing, so neither counts. */
-function normalPasscode(raw: string): string {
+export function normalPasscode(raw: string): string {
   return raw.slice(0, 200).normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 }
 

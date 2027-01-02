@@ -74,8 +74,8 @@ export type ClientMessage =
   /** The passcode is only for the private room. */
   | { type: 'join'; code: string; name: string; face?: number; passcode?: string }
   | { type: 'resume'; code: string; token: string; backup?: string }
-  /** This browser's copy of the scoreboard, sent once after each `friends`. */
-  | { type: 'scores'; sealed?: string }
+  /** This browser's copies of the scoreboard, sent once after each `friends`. */
+  | { type: 'scores'; sealed?: string | string[] }
   /** Start one player's score again from zero. Private room, host only. */
   | { type: 'resetScore'; name: string }
   | { type: 'askSeat'; code: string; playerId: string }
@@ -115,8 +115,11 @@ export type ServerMessage =
   | { type: 'openSeats'; code: string; seats: OpenSeat[] }
   /** Only for people who have shown the private room's passcode. */
   | { type: 'friends'; friends: Friend[] }
-  /** The scoreboard, and a sealed copy of it for the browser to keep. */
-  | { type: 'scores'; rows: ScoreRow[]; sealed: string }
+  /**
+   * The scoreboard, and a sealed copy of it for the browser to keep. In an answer, `unread` tells
+   * which of the browser's own copies could not be opened, so it must not throw those away.
+   */
+  | { type: 'scores'; rows: ScoreRow[]; sealed: string; unread?: number[] }
   | { type: 'seatAsked' }
   /** A sealed copy of the room for the browser to keep, in case the server restarts. */
   | { type: 'backup'; sealed: string }

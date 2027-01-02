@@ -39,7 +39,7 @@ test('only a scoreboard sealed by this server counts', () => {
   forged.add([game('x', 'liberal', { Ada: 'liberal' })]);
   const book = new Scores(sealer);
   for (const bad of [forged.seal(), undefined, 'junk', sealer.seal({ code: 'NYE' })]) {
-    expect(book.merge(bad)).toBe(false);
+    expect(book.merge(bad)).toBeNull();
   }
   expect(book.rows([])).toEqual([]);
 });
@@ -79,4 +79,13 @@ test('a reset clears one player, and an older copy cannot bring the score back',
     for (const copy of copies) next.merge(copy);
     expect(games(next)).toEqual({ Ada: 1, Ben: 3 });
   }
+});
+
+test('a new key still opens copies made with the old one', () => {
+  const old = bookOf(game('a', 'liberal', { Ada: 'liberal' })).seal();
+  const moved = new Scores(new Sealer('new'), sealer);
+  expect(moved.merge(old)).toBe(true);
+  const next = new Scores(new Sealer('new'));
+  expect(next.merge(moved.seal())).toBe(true);
+  expect(next.rows([])).toHaveLength(1);
 });

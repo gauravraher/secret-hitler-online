@@ -58,7 +58,8 @@ typed the passcode, and must not be put in this repository either.
 
 The private room has a scoreboard. The server stores nothing lasting, so each friend's browser keeps
 an encrypted copy of every finished game, and the server joins the copies as friends come back.
-Changing `BACKUP_SECRET` therefore also clears the scoreboard.
+The copies are locked with `BACKUP_SECRET`, or with the passcode if that is not set. A copy the server
+cannot open is kept in the browser, so scores come back if the old value does.
 
 Once the site has its own address, set `SITE_URL` to it, such as `https://example.com`. Search
 engines are then told to use it, and visitors to any other address are sent there.
