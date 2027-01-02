@@ -594,9 +594,10 @@ test('friends of the private room get their picture, and only the passcode shows
   await listed(again);
 });
 
-test('the scoreboard comes back after a restart from any friend who was there', async () => {
+// A site without the secret once lost every score whenever it went to sleep.
+test.each(['test secret', undefined])('the scoreboard survives a restart with secret %s', async (backupSecret) => {
   const friends = ['Ada', 'Ben', 'Cy', 'Di'].map((name) => ({ name, picture: 'AAAA' }));
-  const options = { ...OPTIONS, privatePasscode: 'open', friends };
+  const options = { ...OPTIONS, backupSecret, privatePasscode: 'open', friends };
   await restart(options);
   const enter = async (name: string, sealed?: string) => {
     const client = await connect();
@@ -645,6 +646,13 @@ test('the scoreboard comes back after a restart from any friend who was there', 
   await enter('Ada', sealed);
   // The others see it too, and are given a copy.
   await newcomer.until(() => (scoresOf(newcomer)!.rows.length === 4 ? true : undefined));
+
+  // A copy that cannot be opened is named, so the browser keeps it.
+  const mixed = await connect();
+  mixed.send({ type: 'enter', passcode: 'open' });
+  await mixed.until((all) => all.find((m) => m.type === 'friends'));
+  mixed.send({ type: 'scores', sealed: ['locked with a lost key', sealed] });
+  expect((await mixed.until(() => scoresOf(mixed))).unread).toEqual([0]);
 
   // Only the host resets a score, and everyone sees it.
   const last = await enter('Cy', sealed);

@@ -23,10 +23,11 @@ export class Scores {
   /** When each player's score was last reset. Kept, so an older copy cannot undo a reset. */
   readonly #resets = new Map<string, number>();
   #sealed: string | null = null;
-  readonly #sealer: Sealer;
+  readonly #sealers: [Sealer, ...Sealer[]];
 
-  constructor(sealer: Sealer) {
-    this.#sealer = sealer;
+  /** New copies use the first key. The others still open older copies. */
+  constructor(...sealers: [Sealer, ...Sealer[]]) {
+    this.#sealers = sealers;
   }
 
   /** True if this changed anything. */
@@ -48,13 +49,14 @@ export class Scores {
     return true;
   }
 
-  /** Take in a browser's copy. Only this server can have made it, so its contents are sound. */
-  merge(sealed: unknown): boolean {
-    const copy = this.#sealer.open(sealed) as {
-      scores?: GameRecord[];
-      resets?: [name: string, at: number][];
-    } | null;
-    if (!copy?.scores) return false;
+  /**
+   * Take in a browser's copy. Only this server can have made it, so its contents are sound.
+   * True if it changed anything, and null if it could not be opened.
+   */
+  merge(sealed: unknown): boolean | null {
+    const opened = this.#sealers.map((sealer) => sealer.open(sealed)).find((copy) => copy !== null);
+    const copy = opened as { scores?: GameRecord[]; resets?: [name: string, at: number][] } | undefined;
+    if (!copy?.scores) return null;
     let changed = this.add(copy.scores);
     for (const [name, at] of copy.resets ?? []) changed = this.reset(name, at) || changed;
     return changed;
@@ -70,7 +72,7 @@ export class Scores {
   }
 
   seal(): string {
-    this.#sealed ??= this.#sealer.seal({
+    this.#sealed ??= this.#sealers[0].seal({
       scores: [...this.#games.values()],
       resets: [...this.#resets],
     });

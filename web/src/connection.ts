@@ -24,6 +24,8 @@ export interface ConnectionState {
 const SEAT_KEY = 'seat';
 const BACKUP_KEY = 'backup';
 const SCORES_KEY = 'scores';
+/** What the browser sends must stay below the server's limit for one message. */
+const MAX_SCORES_LENGTH = 110_000;
 const PING_MS = 20_000;
 const PONG_TIMEOUT_MS = 8_000;
 const MAX_RETRY_MS = 8_000;
@@ -47,6 +49,12 @@ export const store = {
   },
 };
 
+function savedScores(): string[] {
+  const copies = [store.get<string | string[]>(SCORES_KEY) ?? []].flat();
+  let length = 0;
+  return copies.slice(0, 5).filter((copy) => (length += copy.length) < MAX_SCORES_LENGTH);
+}
+
 export class GameConnection {
   state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, friends: null, scores: null, movedAway: false };
   #seat: SavedSeat | null = store.get<SavedSeat>(SEAT_KEY);
@@ -55,6 +63,8 @@ export class GameConnection {
   #retries = 0;
   #retryTimer = 0;
   #pongTimer = 0;
+  /** The newest copy of the scoreboard, then any that the server could not open. */
+  #scoreCopies: string[] = [];
   #notices = 0;
   readonly #listener: (state: ConnectionState) => void;
   readonly #url: string;
@@ -177,10 +187,16 @@ export class GameConnection {
         break;
       case 'friends':
         this.#set({ friends: message.friends, notice: null });
-        this.send({ type: 'scores', sealed: store.get<string>(SCORES_KEY) ?? undefined });
+        this.#scoreCopies = savedScores();
+        this.send({ type: 'scores', sealed: this.#scoreCopies });
         break;
       case 'scores':
-        store.set(SCORES_KEY, message.sealed);
+        // An unread copy may hold real scores, so it is kept and offered again next time.
+        this.#scoreCopies = [
+          message.sealed,
+          ...this.#scoreCopies.filter((_, i) => message.unread?.includes(i) ?? i > 0),
+        ];
+        store.set(SCORES_KEY, this.#scoreCopies);
         this.#set({ scores: message.rows });
         break;
       case 'openSeats':
