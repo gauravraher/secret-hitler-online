@@ -3,16 +3,55 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>Weasels in Ties: a free online hidden-role game</title>
-    <meta name="description" content="A hidden-role game for 5 to 10 friends. Create a room, share the link and play. Free, no account." />
+    <title>Play Secret Hitler online free: Weasels in Ties (unofficial)</title>
+    <meta name="description" content="Play Secret Hitler online with 5 to 10 friends, or against computer players. Create a room, share the link and start. Free, no account, no download. Unofficial fan version." />
     <meta name="theme-color" content="#120D1B" />
     <meta name="color-scheme" content="dark" />
     <meta property="og:title" content="Weasels in Ties" />
     <meta property="og:description" content="A hidden-role game for 5 to 10 friends. Open the link, enter a name and play." />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/about.css" />
+    <!-- Tells Google what to call the site in its results. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "Weasels in Ties",
+        "alternateName": "weaselsinties.com",
+        "url": "https://weaselsinties.com/"
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>
+    <!-- Plain text, so search engines can read it without running the game. about.css shows it only under the home screen. -->
+    <section id="about" aria-labelledby="about-title">
+      <h2 id="about-title">Play Secret Hitler online with friends</h2>
+      <p>
+        Weasels in Ties is a free, unofficial way to play the board game Secret Hitler in your
+        browser. It works on phones and computers. There is no account and nothing to download.
+      </p>
+      <h3>How to start a game</h3>
+      <ol>
+        <li>Create a room and type your name.</li>
+        <li>Send your friends the link, or read out the room code.</li>
+        <li>Start when 5 to 10 players are in. Computer players can fill empty seats.</li>
+      </ol>
+      <h3>What kind of game is it?</h3>
+      <p>
+        Everyone gets a secret role. The Liberals are the bigger team, but they don’t know who to
+        trust. The Fascists know each other, and one player is secretly Hitler. Each round you vote
+        for a President and a Chancellor, who pass one policy. Then you argue about who is lying.
+      </p>
+      <p><a href="/how-to-play">Read the Secret Hitler rules, or watch the short video</a></p>
+      <h3>Can I play with fewer than 5 people?</h3>
+      <p>Yes. Add computer players until there are at least 5 at the table. You can even play alone.</p>
+      <h3>Is this the official Secret Hitler site?</h3>
+      <p>
+        No. This is a fan-made version, not run or endorsed by the makers. The official site, where
+        you can find the board game, is <a href="https://www.secrethitler.com">secrethitler.com</a>.
+      </p>
+    </section>
     <noscript>Weasels in Ties needs JavaScript to run.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>

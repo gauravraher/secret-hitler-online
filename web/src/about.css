@@ -1,0 +1,22 @@
+/* The text under the home screen. Hidden on every other screen, and until the home screen is up. */
+#app:not(:has(.home)) ~ #about {
+  display: none;
+}
+#about {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 40px max(16px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  font-size: 17px;
+  line-height: 1.55;
+}
+#about > * + * {
+  margin-top: 12px;
+}
+#about h3 {
+  margin: 32px 0 0;
+  font: 700 22px/1.15 var(--display);
+}
+#about ol {
+  padding-left: 22px;
+}
