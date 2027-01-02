@@ -31,11 +31,14 @@ test('a watcher sees a whole game without its secrets, and plays the next one', 
   watcher.send({ type: 'start' });
 
   let sent = -1;
+  let nextMoveAt = 0;
   await host.until(() => {
     const game = host.room!.game!;
-    const move = game.step === sent ? null : anyMove(game);
+    // The test plays faster than people do, so stay below the message limit.
+    const move = game.step === sent || Date.now() < nextMoveAt ? null : anyMove(game);
     if (move) {
       sent = game.step;
+      nextMoveAt = Date.now() + 210;
       host.send({ type: 'action', step: game.step, action: move });
     }
     return game.winner ?? undefined;

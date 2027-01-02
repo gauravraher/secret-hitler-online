@@ -4,7 +4,10 @@ import type { GameView } from '../../src/engine/index.ts';
 import type { RoomState } from '../../src/protocol.ts';
 import type { GameConnection } from './connection.ts';
 import { InviteButtons } from './lobby.tsx';
-import { nameOf, PARTY_NAME, POWER_HELP, POWER_NAME, roleGoal, roundsOf } from './text.ts';
+import { LANGUAGES, language, t } from './i18n.ts';
+import type { Language } from './i18n.ts';
+import { isSoundOn, setSound } from './sound.ts';
+import { nameOf, partyName, powerHelp, powerName, roleGoal, roundsOf } from './text.ts';
 import { Face, faceOf, GuideLink, Icon, partyClass, RoleCard, Sheet } from './ui.tsx';
 
 export function RoleDetails({ room, game, small }: { room: RoomState; game: GameView; small?: boolean }) {
@@ -21,7 +24,9 @@ export function RoleDetails({ room, game, small }: { room: RoomState; game: Game
             <div class="row chip" key={p.id}>
               <Face face={faceOf(room, p.id)} size={36} />
               <span>
-                {p.name} is {p.role === 'hitler' ? 'Hitler' : 'a Fascist'}
+                {p.role === 'hitler'
+                  ? t('{name} is Hitler', { name: p.name })
+                  : t('{name} is a Fascist', { name: p.name })}
               </span>
             </div>
           ))}
@@ -34,21 +39,21 @@ export function RoleDetails({ room, game, small }: { room: RoomState; game: Game
 export function RoleSheet(props: { room: RoomState; game: GameView; onClose: () => void }) {
   const [open, setOpen] = useState(false);
   return (
-    <Sheet title="Your role" onClose={props.onClose}>
+    <Sheet title={t('Your role')} onClose={props.onClose}>
       <div class="stack centered">
         {open ? (
           <>
             <RoleDetails room={props.room} game={props.game} small />
             <button class="b" onClick={() => setOpen(false)}>
-              Hide it
+              {t('Hide it')}
             </button>
           </>
         ) : (
           <>
             <Icon name="key" size={120} />
-            <p>It stays covered until you ask, so nobody can glance at it.</p>
+            <p>{t('It stays covered until you ask, so nobody can glance at it.')}</p>
             <button class="b" onClick={() => setOpen(true)}>
-              Show my role
+              {t('Show my role')}
             </button>
           </>
         )}
@@ -62,8 +67,8 @@ export function HistorySheet({ game, onClose }: { game: GameView; onClose: () =>
   const name = (id: string) => nameOf(game, id);
   const inSession = game.phase.endsWith('Legislation') || game.phase === 'vetoDecision';
   return (
-    <Sheet title="Past governments" onClose={onClose}>
-      {rounds.length === 0 && <p class="m">Nothing yet. Every vote and policy will be listed here.</p>}
+    <Sheet title={t('Past governments')} onClose={onClose}>
+      {rounds.length === 0 && <p class="m">{t('Nothing yet. Every vote and policy will be listed here.')}</p>}
       <ol class="history">
         {rounds.map((r, i) => {
           const yes = r.votes.filter((v) => v.ja);
@@ -75,28 +80,30 @@ export function HistorySheet({ game, onClose }: { game: GameView; onClose: () =>
                   <span class="d m round">{r.number}</span>
                   <span class="grow">
                     <b>
-                      {name(r.presidentId)} and {name(r.chancellorId)}
+                      {t('{a} and {b}', { a: name(r.presidentId), b: name(r.chancellorId) })}
                     </b>
                     <br />
                     <span class="m small-text">
-                      {r.passed ? 'Elected' : 'Rejected'} {yes.length} to {no.length}
+                      {r.passed
+                        ? t('Elected, {yes} to {no}', { yes: yes.length, no: no.length })
+                        : t('Rejected, {yes} to {no}', { yes: yes.length, no: no.length })}
                     </span>
                   </span>
                   <span class={`tag ${r.policy ? partyClass(r.policy) : ''}`}>
                     {r.policy
-                      ? PARTY_NAME[r.policy]
+                      ? partyName(r.policy)
                       : !r.passed
-                        ? 'Failed'
+                        ? t('Failed')
                         : inSession && i === 0
-                          ? 'In session'
-                          : 'No policy'}
+                          ? t('In session')
+                          : t('No policy')}
                   </span>
                 </summary>
                 <p>
-                  <b>Yes:</b> {yes.map((v) => name(v.playerId)).join(', ') || 'nobody'}
+                  <b>{t('Yes:')}</b> {yes.map((v) => name(v.playerId)).join(', ') || t('nobody')}
                 </p>
                 <p>
-                  <b>No:</b> {no.map((v) => name(v.playerId)).join(', ') || 'nobody'}
+                  <b>{t('No:')}</b> {no.map((v) => name(v.playerId)).join(', ') || t('nobody')}
                 </p>
               </details>
               {r.notes
@@ -106,7 +113,7 @@ export function HistorySheet({ game, onClose }: { game: GameView; onClose: () =>
                 ))}
               {r.notes.some((n) => n.private) && (
                 <details class="note private">
-                  <summary>Only you saw</summary>
+                  <summary>{game.winner ? t('What was secret') : t('Only you saw')}</summary>
                   {r.notes
                     .filter((n) => n.private)
                     .map((n) => (
@@ -124,27 +131,25 @@ export function HistorySheet({ game, onClose }: { game: GameView; onClose: () =>
 
 export function RulesSheet({ game, onClose }: { game: GameView; onClose: () => void }) {
   return (
-    <Sheet title="How to play" onClose={onClose}>
+    <Sheet title={t('How to play')} onClose={onClose}>
       <div class="stack rules">
         <div class="row top">
           <span class="rule-icon key">
             <Icon name="key" size={40} />
           </span>
           <div>
-            <h2 class="h3">Someone is lying</h2>
+            <h2 class="h3">{t('Someone is lying')}</h2>
             <p>
-              Most players are Liberals. A few are secretly Fascists, and one more is Hitler. Fascists
-              know each other and Hitler. With seven or more players, Hitler doesn’t know who they are.
+              {t('Most players are Liberals. A few are secretly Fascists, and one more is Hitler. Fascists know each other and Hitler. With seven or more players, Hitler doesn’t know who they are.')}
             </p>
           </div>
         </div>
         <div class="row top">
           <Face face={4} size={52} />
           <div>
-            <h2 class="h3">Elect two leaders</h2>
+            <h2 class="h3">{t('Elect two leaders')}</h2>
             <p>
-              The President role moves around the table. The President picks a Chancellor, then
-              everyone votes. A tie fails. Three failures in a row put the top policy into force.
+              {t('The President role moves around the table. The President picks a Chancellor, then everyone votes. A tie fails. Three failures in a row put the top policy into force.')}
             </p>
           </div>
         </div>
@@ -153,28 +158,26 @@ export function RulesSheet({ game, onClose }: { game: GameView; onClose: () => v
             <Icon name="fas" size={38} />
           </span>
           <div>
-            <h2 class="h3">Pass one policy</h2>
+            <h2 class="h3">{t('Pass one policy')}</h2>
             <p>
-              The President draws three and secretly discards one. The Chancellor discards another and
-              enacts the last. The deck holds 6 Liberal and 11 Fascist policies, so an honest
-              government can still be unlucky.
+              {t('The President draws three and secretly discards one. The Chancellor discards another and enacts the last. The deck holds 6 Liberal and 11 Fascist policies, so an honest government can still be unlucky.')}
             </p>
           </div>
         </div>
         <div class="row win-ways">
           <div class="L">
-            <h2 class="h3">Liberals win</h2>
-            <p>Five Liberal policies, or Hitler is executed.</p>
+            <h2 class="h3">{t('Liberals win')}</h2>
+            <p>{t('Five Liberal policies, or Hitler is executed.')}</p>
           </div>
           <div class="F">
-            <h2 class="h3">Fascists win</h2>
-            <p>Six Fascist policies, or Hitler is elected Chancellor once three have passed.</p>
+            <h2 class="h3">{t('Fascists win')}</h2>
+            <p>{t('Six Fascist policies, or Hitler is elected Chancellor once three have passed.')}</p>
           </div>
         </div>
         <div>
-          <h2 class="h3">Powers</h2>
+          <h2 class="h3">{t('Powers')}</h2>
           <p class="m">
-            In this game, passing these Fascist policies gives the President a power.
+            {t('In this game, passing these Fascist policies gives the President a power.')}
           </p>
           <dl class="powers">
             {game.board.powers.map(
@@ -182,61 +185,139 @@ export function RulesSheet({ game, onClose }: { game: GameView; onClose: () => v
                 power && (
                   <div key={i}>
                     <dt>
-                      {i + 1}. {POWER_NAME[power]}
+                      {i + 1}. {powerName(power)}
                     </dt>
-                    <dd>{POWER_HELP[power]}</dd>
+                    <dd>{powerHelp(power)}</dd>
                   </div>
                 ),
             )}
           </dl>
         </div>
         <div>
-          <h2 class="h3">Good to know</h2>
+          <h2 class="h3">{t('Good to know')}</h2>
           <ul>
-            <li>The last elected President and Chancellor can’t be the next Chancellor. With five or fewer players left, only the last Chancellor is barred.</li>
-            <li>After five Fascist policies, a Chancellor can ask to veto both policies. If the President agrees, it counts as a failed vote.</li>
-            <li>You may lie about anything you saw. Executed players must stay silent.</li>
+            <li>{t('The last elected President and Chancellor can’t be the next Chancellor. With five or fewer players left, only the last Chancellor is barred.')}</li>
+            <li>{t('After five Fascist policies, a Chancellor can ask to veto both policies. If the President agrees, it counts as a failed vote.')}</li>
+            <li>{t('You may lie about anything you saw. Executed players must stay silent.')}</li>
           </ul>
         </div>
-        <GuideLink>Read the full guide</GuideLink>
+        <GuideLink>{t('Read the full guide')}{language === 'en' ? '' : ' (English)'}</GuideLink>
       </div>
     </Sheet>
   );
 }
 
-export function RoomSheet(props: { room: RoomState; connection: GameConnection; onClose: () => void }) {
+export function LanguagePicker({ onPick }: { onPick: (language: Language) => void }) {
+  return (
+    <label class="row picker">
+      <span>{t('Language')}</span>
+      <select value={language} onChange={(e) => onPick(e.currentTarget.value as Language)}>
+        {Object.entries(LANGUAGES).map(([tag, name]) => (
+          <option key={tag} value={tag} lang={tag}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function SoundSwitch() {
+  const [on, setOn] = useState(isSoundOn);
+  return (
+    <button
+      type="button"
+      class="t flush underline"
+      aria-pressed={on}
+      onClick={() => {
+        setSound(!on);
+        setOn(!on);
+      }}
+    >
+      {on ? t('Sound is on') : t('Sound is off')}
+    </button>
+  );
+}
+
+/** Who is watching. The host can send someone away. */
+export function WatcherList({ room, connection }: { room: RoomState; connection: GameConnection }) {
+  const isHost = room.members.some((m) => m.id === room.you && m.isHost);
+  if (room.watchers.length === 0) return null;
+  return (
+    <div>
+      <p class="m">{t('Watching: {n}', { n: room.watchers.length })}</p>
+      <ul class="row wrap watchers">
+        {room.watchers.map((w) => (
+          <li class="row chip" key={w.id}>
+            <span>{w.id === room.you ? t('You') : w.name}</span>
+            {isHost && (
+              <button
+                class="t"
+                aria-label={t('Remove {name}', { name: w.name })}
+                onClick={() => connection.send({ type: 'kick', playerId: w.id })}
+              >
+                <span aria-hidden="true">×</span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function RoomSheet(props: {
+  room: RoomState;
+  connection: GameConnection;
+  onLanguage: (language: Language) => void;
+  onClose: () => void;
+}) {
   const { room, connection } = props;
   const [sure, setSure] = useState(false);
   const isHost = room.members.some((m) => m.id === room.you && m.isHost);
   const away = room.members.filter((m) => !m.connected);
   return (
-    <Sheet title={`Room ${room.code}`} onClose={props.onClose}>
+    <Sheet title={t('Room {code}', { code: room.code })} onClose={props.onClose}>
       <div class="stack">
         <p>
           {away.length
-            ? `Away right now: ${away.map((m) => m.name).join(', ')}. They can reopen the room link to come back.`
-            : 'Everyone is here. If someone drops out, they can reopen the room link to come back.'}
+            ? t('Away right now: {names}. They can reopen the room link to come back.', {
+                names: away.map((m) => m.name).join(', '),
+              })
+            : t('Everyone is here. If someone drops out, they can reopen the room link to come back.')}
         </p>
+        <p class="m">{t('Anyone else who opens the link can watch.')}</p>
         <InviteButtons code={room.code} />
+        <WatcherList room={room} connection={connection} />
+        <div class="row spread wrap">
+          <SoundSwitch />
+          <LanguagePicker onPick={props.onLanguage} />
+        </div>
+        {room.watching && (
+          <button class="b q" onClick={() => connection.send({ type: 'leave' })}>
+            {t('Stop watching')}
+          </button>
+        )}
         {isHost &&
           (sure ? (
             <div class="stack">
               <p>
-                <b>End this game for everyone?</b> You all go back to the lobby and can start a new one.
+                <b>{t('End this game for everyone?')}</b>{' '}
+                {t('You all go back to the lobby and can start a new one.')}
               </p>
               <button class="b" onClick={() => connection.send({ type: 'backToLobby' })}>
-                End the game
+                {t('End the game')}
               </button>
               <button class="b q" onClick={() => setSure(false)}>
-                Keep playing
+                {t('Keep playing')}
               </button>
             </div>
           ) : (
             <button class="b q" onClick={() => setSure(true)}>
-              End this game
+              {t('End this game')}
             </button>
           ))}
-        {!isHost && <p class="m">Only the host can end the game early.</p>}
+        {!isHost && !room.watching && <p class="m">{t('Only the host can end the game early.')}</p>}
       </div>
     </Sheet>
   );

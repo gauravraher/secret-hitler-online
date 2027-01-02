@@ -135,3 +135,18 @@ test('a damaged list of friends is skipped, and a wrapped one still works', asyn
     expect(readFriends(file)).toEqual([]);
   }
 });
+
+test('link previews get the whole address of their picture', async () => {
+  const distDir = await mkdtemp(join(tmpdir(), 'site-'));
+  await writeFile(join(distDir, 'index.html'), '<meta property="og:image" content="/preview.png">');
+  const app = createApp({ distDir, siteUrl: 'https://game.example' });
+  app.server.listen(0);
+  await once(app.server, 'listening');
+  const base = `http://localhost:${(app.server.address() as AddressInfo).port}`;
+  const room = await fetch(`${base}/room/BCDFG`);
+  expect(await room.text()).toContain('content="https://game.example/preview.png"');
+  expect(room.headers.get('x-weasels')).toBe('1');
+  const head = await fetch(base, { method: 'HEAD' });
+  expect([head.status, await head.text()]).toEqual([200, '']);
+  app.close();
+});

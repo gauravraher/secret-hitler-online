@@ -182,7 +182,7 @@ button {
   cursor: pointer;
   touch-action: manipulation;
 }
-:is(button, input, a, summary):focus-visible {
+:is(button, input, select, a, summary):focus-visible {
   outline: 3px solid var(--go);
   outline-offset: 3px;
 }
@@ -228,6 +228,9 @@ button {
   border-radius: 10px;
   font-weight: 600;
   color: var(--mute);
+}
+.t.flush {
+  padding-left: 0;
 }
 .guide-link {
   display: inline-flex;
@@ -311,8 +314,7 @@ input.code-input {
   margin-bottom: 12px;
 }
 .invite-status {
-  min-height: 24px;
-  padding-top: 4px;
+  text-align: right;
   font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -453,6 +455,9 @@ input.code-input {
 .top-bar .row {
   gap: 0;
 }
+.top-bar .t {
+  overflow-wrap: normal;
+}
 .room-button {
   flex: none;
   min-height: 44px;
@@ -530,9 +535,12 @@ input.code-input {
 }
 .counts {
   font-size: 15px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
 }
 .failed {
   gap: 6px;
+  white-space: nowrap;
 }
 .dot {
   width: 13px;
@@ -922,6 +930,215 @@ input.code-input {
   font-size: 14px;
 }
 
+/* Chat */
+.chat-button {
+  position: relative;
+}
+.unread {
+  display: inline-block;
+  min-width: 20px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--go);
+  color: var(--bg);
+  font: 700 13px/20px var(--body);
+  text-align: center;
+}
+.chat-button .unread {
+  position: absolute;
+  top: 0;
+  right: 2px;
+}
+/* Touches go through to the game below. */
+.bubbles {
+  position: fixed;
+  z-index: 9;
+  left: 12px;
+  right: 12px;
+  top: calc(max(8px, env(safe-area-inset-top)) + 62px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.bubble {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 420px);
+  padding: 6px 14px 6px 6px;
+  border-radius: 20px;
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: 0 4px 16px rgb(10 6 18 / 0.5);
+}
+.bubble .said {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reaction {
+  font-size: 28px;
+  line-height: 1;
+}
+.chat-lines li > div {
+  min-width: 0;
+}
+.chat-form {
+  position: sticky;
+  bottom: 0;
+  padding-top: 8px;
+  background: var(--panel);
+}
+.chat-form input {
+  background: var(--bg);
+}
+.reactions {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+}
+.reactions button {
+  min-height: 48px;
+  font-size: 26px;
+}
+
+/* Turn timer, coach and the alert for your turn */
+.clock {
+  padding: 5px 16px;
+  background: var(--panel);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.clock.hurry {
+  background: var(--go);
+  color: var(--bg);
+}
+.coach {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(528px, calc(100% - 32px));
+  margin: 12px auto 0;
+  padding: 10px 4px 10px 14px;
+  border-radius: 14px;
+  background: #cdb5e8;
+  color: var(--bg);
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
+}
+.coach p {
+  flex: 1;
+}
+.coach .t {
+  flex: none;
+  color: var(--bg);
+  text-decoration: underline;
+}
+.coach:has(+ .screen > .moment) {
+  margin-bottom: 12px;
+}
+.pg > .coach {
+  width: 100%;
+  margin-top: 0;
+}
+.dock.mine {
+  box-shadow: inset 0 4px 0 var(--go);
+}
+.your-turn {
+  color: var(--go);
+  font-weight: 700;
+}
+
+/* Lobby choices, and waiting for the site */
+.qr {
+  width: min(300px, 80vw);
+  border-radius: 14px;
+}
+.qr-code-text {
+  font-size: 44px;
+  letter-spacing: 4px;
+}
+.timer-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 8px;
+}
+.timer-choice legend {
+  margin-bottom: 8px;
+}
+.choice {
+  flex: 1;
+  min-height: 46px;
+  border-radius: 12px;
+  background: var(--panel);
+  font-weight: 600;
+}
+.choice.on {
+  background: var(--go);
+  color: var(--bg);
+}
+.picker {
+  margin: 0;
+}
+.picker select {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: 600 16px var(--body);
+}
+.watchers .chip {
+  min-height: 44px;
+  padding: 0 12px;
+}
+.sheet .invite .t {
+  color: var(--text);
+}
+.room-code .sheet .t {
+  color: var(--mute);
+}
+.napping {
+  position: relative;
+}
+.napping .d {
+  position: absolute;
+  top: -14px;
+  right: -46px;
+  color: var(--go);
+  font-size: 30px;
+}
+.waking-bar {
+  width: min(300px, 100%);
+  height: 12px;
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.waking-bar div {
+  height: 100%;
+  background: var(--go);
+  transition: width 1s linear;
+}
+
+/* The end of a game */
+.award-title {
+  color: var(--go);
+  font: 700 21px/1.1 var(--display);
+}
+.recap {
+  width: 100%;
+  border-radius: 14px;
+}
+
 .in {
   animation: arrive 0.32s cubic-bezier(0.2, 0.8, 0.3, 1);
 }
@@ -984,11 +1201,29 @@ input.code-input {
     padding-right: 4px;
   }
   .top-bar .t {
-    padding: 0 7px;
+    padding: 0 5px;
     font-size: 15px;
   }
   .room-code .code {
     font-size: 72px;
+  }
+}
+@media (max-width: 340px) {
+  .top-bar .t {
+    padding: 0 3px;
+    font-size: 14px;
+  }
+}
+@media (max-width: 480px) {
+  .coach {
+    display: block;
+    padding-right: 14px;
+    padding-bottom: 0;
+  }
+  .coach .t {
+    display: block;
+    margin-left: auto;
+    padding-right: 0;
   }
 }
 

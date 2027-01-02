@@ -14,19 +14,32 @@ import type {
 import type { RoomState } from '../../src/protocol.ts';
 import { store } from './connection.ts';
 import type { ConnectionState, GameConnection } from './connection.ts';
+import { ChatButton } from './chat.tsx';
+import { coachText, tipFor } from './coach.ts';
+import { t } from './i18n.ts';
+import type { Language } from './i18n.ts';
+import { Awards, RecapSheet } from './recap.tsx';
 import { HistorySheet, RoleDetails, RoleSheet, RoomSheet, RulesSheet } from './sheets.tsx';
+import { play } from './sound.ts';
 import {
   describeEvent,
   nameOf,
-  PARTY_NAME,
-  POWER_NAME,
+  partyName,
+  passedTitle,
+  powerName,
   promptFor,
-  ROLE_NAME,
+  roleName,
   roundNumber,
-  WIN_REASON,
+  winReason,
+  winTitle,
 } from './text.ts';
 import { Face, faceOf, Icon, memberOf, partyClass, partyIcon, roleParty, Scoreboard } from './ui.tsx';
 import type { IconName } from './ui.tsx';
+
+/** Alert again after this long if the player has not moved. */
+const REMIND_MS = 25_000;
+/** The clock turns urgent for the last seconds. */
+const HURRY_S = 10;
 
 interface Props {
   room: RoomState;
@@ -50,7 +63,11 @@ function useMoments(room: RoomState, game: GameView): [Moment | null, () => void
   // A lower number than we have seen means a new game began in the same room.
   const from = seen > latest ? -1 : seen;
   const pending = useMemo(() => {
-    const all = game.log.filter((e): e is Moment => e.seq > from && isMoment(e));
+    const all = game.log.filter(
+      // Watchers have no role to look at.
+      (e): e is Moment =>
+        e.seq > from && isMoment(e) && !(e.type === 'gameStarted' && game.viewerId === null),
+    );
     // After a long absence, catch up with the newest and leave the rest to the history.
     const role = all.filter((e) => e.type === 'gameStarted');
     return [...role, ...all.filter((e) => e.type !== 'gameStarted').slice(-3)];
@@ -68,18 +85,87 @@ function useMoments(room: RoomState, game: GameView): [Moment | null, () => void
   ];
 }
 
-export function Game({ room, game, connection, status }: Props & { status: ConnectionState['status'] }) {
+/** A sound for each thing that happens, heard by everyone alike. */
+function useSounds(game: GameView, moment: Moment | null, isMyTurn: boolean, endsAt: number | null) {
+  useEffect(() => {
+    if (moment?.type === 'voteResult') play('vote');
+    if (moment?.type === 'policyEnacted') play(moment.policy);
+    if (moment?.type === 'executed') play('out');
+  }, [moment?.seq]);
+  useEffect(() => {
+    if (!game.winner || moment) return;
+    const role = game.players.find((p) => p.id === game.viewerId)?.role;
+    play(role && roleParty(role) !== game.winner.team ? 'lost' : 'won');
+  }, [game.winner === null, moment === null]);
+  useEffect(() => {
+    if (!isMyTurn) return;
+    const alert = () => {
+      play('turn');
+      // Browsers refuse this until the player has touched the page.
+      if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([80, 60, 80]);
+    };
+    alert();
+    // Once more for those who put the phone down.
+    const again = setTimeout(alert, REMIND_MS);
+    return () => clearTimeout(again);
+  }, [isMyTurn]);
+  useEffect(() => {
+    if (!isMyTurn || endsAt === null) return;
+    const hurry = setTimeout(() => play('hurry'), Math.max(0, endsAt - Date.now() - HURRY_S * 1000));
+    return () => clearTimeout(hurry);
+  }, [isMyTurn, endsAt === null, game.step]);
+}
+
+/** Time left for the current move. */
+function Clock({ endsAt }: { endsAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [endsAt]);
+  const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
+  const time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  return (
+    <p class={`clock${left <= HURRY_S ? ' hurry' : ''}`} role="timer">
+      {t('Time left: {time}', { time })}
+    </p>
+  );
+}
+
+function Coach({ tip }: { tip: Parameters<typeof coachText>[0] | null }) {
+  const [isOn, setOn] = useState(true);
+  if (!tip || !isOn) return null;
+  return (
+    <aside class="coach" aria-label={t('Coach')}>
+      <p>
+        <b>{t('Coach')}:</b> {coachText(tip)}
+      </p>
+      <button class="t" onClick={() => setOn(false)}>
+        {t('Hide tips')}
+      </button>
+    </aside>
+  );
+}
+
+export function Game({
+  room,
+  game,
+  connection,
+  state,
+  onLanguage,
+}: Props & { state: ConnectionState; onLanguage: (language: Language) => void }) {
+  const { status, turnEndsAt } = state;
   const [moment, dismiss] = useMoments(room, game);
   const [sheet, setSheet] = useState<'role' | 'history' | 'rules' | 'room' | null>(null);
   const me = game.players.find((p) => p.id === game.viewerId);
   const act = (action: Action) => connection.send({ type: 'action', step: game.step, action });
   const mine = game.viewerId !== null && game.waitingOn.includes(game.viewerId);
+  useSounds(game, moment, mine, turnEndsAt);
 
   useEffect(() => {
     if (!mine || game.phase === 'gameOver') return;
-    document.title = 'Your turn · Weasels in Ties';
-    // Browsers refuse this until the player has touched the page.
-    if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(60);
+    document.title = `${t('Your turn')} · Weasels in Ties`;
     return () => {
       document.title = 'Weasels in Ties';
     };
@@ -123,29 +209,34 @@ export function Game({ room, game, connection, status }: Props & { status: Conne
     <>
       <header class="row spread top-bar">
         <button class="room-button" onClick={() => setSheet('room')}>
-          <span class="d">Round {roundNumber(game)}</span>
-          <span class="m">Room {room.code}</span>
+          <span class="d">{t('Round {n}', { n: roundNumber(game) })}</span>
+          <span class="m">{t('Room {code}', { code: room.code })}</span>
         </button>
-        <nav class="row" aria-label="Game">
-          <button class="t" onClick={() => setSheet('role')}>
-            My role
-          </button>
+        <nav class="row" aria-label={t('Game')}>
+          {me && (
+            <button class="t" onClick={() => setSheet('role')}>
+              {t('My role')}
+            </button>
+          )}
           <button class="t" onClick={() => setSheet('history')}>
-            History
+            {t('History')}
           </button>
           <button class="t" onClick={() => setSheet('rules')}>
-            Rules
+            {t('Rules')}
           </button>
+          <ChatButton />
         </nav>
       </header>
       {takeover && <Score game={game} />}
+      {turnEndsAt !== null && <Clock endsAt={turnEndsAt} />}
+      {room.practice && <Coach tip={tipFor(game, moment)} />}
       {status !== 'online' && (
         <div class="banner row wrap" role="status">
           <p class="grow">
-            <b>Reconnecting…</b> Your seat and role are safe.
+            <b>{t('Reconnecting…')}</b> {t('Your seat and role are safe.')}
           </p>
           <button class="b dark mini" onClick={() => connection.retry()}>
-            Try again now
+            {t('Try again now')}
           </button>
         </div>
       )}
@@ -157,14 +248,14 @@ export function Game({ room, game, connection, status }: Props & { status: Conne
           <div class="banner row wrap" role="status" key={request.id}>
             <Face face={faceOf(room, request.playerId)} size={44} />
             <p class="grow">
-              Someone is asking for {name}’s seat. Is it really {name}?
+              {t('Someone is asking for the seat of {name}. Is it really {name}?', { name })}
             </p>
             <div class="row banner-buttons">
               <button class="b dark mini" onClick={() => answer(true)}>
-                Let them in
+                {t('Let them in')}
               </button>
               <button class="b q mini" onClick={() => answer(false)}>
-                Refuse
+                {t('Refuse')}
               </button>
             </div>
           </div>
@@ -176,7 +267,14 @@ export function Game({ room, game, connection, status }: Props & { status: Conne
       {sheet === 'role' && <RoleSheet room={room} game={game} onClose={() => setSheet(null)} />}
       {sheet === 'history' && <HistorySheet game={game} onClose={() => setSheet(null)} />}
       {sheet === 'rules' && <RulesSheet game={game} onClose={() => setSheet(null)} />}
-      {sheet === 'room' && <RoomSheet room={room} connection={connection} onClose={() => setSheet(null)} />}
+      {sheet === 'room' && (
+        <RoomSheet
+          room={room}
+          connection={connection}
+          onLanguage={onLanguage}
+          onClose={() => setSheet(null)}
+        />
+      )}
     </>
   );
 }
@@ -190,8 +288,8 @@ interface ScreenProps {
 function Score({ game }: { game: GameView }) {
   return (
     <div class="score">
-      <span class="L">Liberal {game.board.liberal} of 5</span>
-      <span class="F">Fascist {game.board.fascist} of 6</span>
+      <span class="L">{t('Liberal {n} of {max}', { n: game.board.liberal, max: 5 })}</span>
+      <span class="F">{t('Fascist {n} of {max}', { n: game.board.fascist, max: 6 })}</span>
     </div>
   );
 }
@@ -202,14 +300,15 @@ function RoleReveal({ room, game, onReady }: { room: RoomState; game: GameView; 
   if (!shown || !role) {
     return (
       <main class="pg in centered">
-        <h1>Your secret role</h1>
-        <p>Make sure nobody can see your screen.</p>
+        <h1>{t('Your secret role')}</h1>
+        <p>{t('Make sure nobody can see your screen.')}</p>
+        {room.practice && <Coach tip="roleCover" />}
         <button class="role-cover" onClick={() => setShown(true)} aria-hidden="true" tabIndex={-1}>
           <Icon name="key" size={150} />
         </button>
         <div class="end">
           <button class="b" onClick={() => setShown(true)}>
-            Show my role
+            {t('Show my role')}
           </button>
         </div>
       </main>
@@ -217,11 +316,16 @@ function RoleReveal({ room, game, onReady }: { room: RoomState; game: GameView; 
   }
   return (
     <main class="pg in centered" key="shown">
-      <h1>{role === 'hitler' ? 'You are Hitler' : `You are a ${ROLE_NAME[role]}`}</h1>
+      <h1>{role === 'hitler'
+          ? t('You are Hitler')
+          : role === 'fascist'
+            ? t('You are a Fascist')
+            : t('You are a Liberal')}</h1>
       <RoleDetails room={room} game={game} />
+      {room.practice && <Coach tip={role === 'liberal' ? 'roleLiberal' : 'roleFascist'} />}
       <div class="end">
         <button class="b" onClick={onReady}>
-          Hide it, I’m ready
+          {t('Hide it, I’m ready')}
         </button>
       </div>
     </main>
@@ -238,27 +342,27 @@ const POWER_ICON: Record<Power, IconName> = {
 function Tracks({ game }: { game: GameView }) {
   const { liberal, fascist, tracker, drawCount, discardCount, powers } = game.board;
   const slotLabel = (i: number): string => {
-    if (i === 5) return 'Fascists win';
+    if (i === 5) return t('Fascists win');
     const power = powers[i];
-    const name = power ? POWER_NAME[power] : 'No power';
-    return i === 4 ? `${name}, veto unlocked` : name;
+    const name = power ? powerName(power) : t('No power');
+    return i === 4 ? t('{power}, veto unlocked', { power: name }) : name;
   };
   return (
     <div class="tracks">
       <section>
         <div class="row spread track-head">
-          <h2 class="h3 lib-text">Liberal {liberal} of 5</h2>
-          <span class="m small-text">Five policies win</span>
+          <h2 class="h3 lib-text">{t('Liberal {n} of {max}', { n: liberal, max: 5 })}</h2>
+          <span class="m small-text">{t('Five policies win')}</span>
         </div>
         <ol class="track five">
           {Array.from({ length: 5 }, (_, i) =>
             i < liberal ? (
               <li class="slot L" key={i}>
-                <Icon name="lib" size={46} label="Passed" />
+                <Icon name="lib" size={46} label={t('Passed')} />
               </li>
             ) : (
               <li class="slot lib-empty" key={i}>
-                <Icon name={i === 4 ? 'win' : 'none'} size={26} label={i === 4 ? 'Liberals win' : 'Empty'} />
+                <Icon name={i === 4 ? 'win' : 'none'} size={26} label={i === 4 ? t('Liberals win') : t('Empty')} />
               </li>
             ),
           )}
@@ -266,15 +370,15 @@ function Tracks({ game }: { game: GameView }) {
       </section>
       <section>
         <div class="row spread track-head">
-          <h2 class="h3 fas-text">Fascist {fascist} of 6</h2>
-          {fascist < 6 && <span class="m small-text">Next: {slotLabel(fascist).toLowerCase().replace('fascists', 'Fascists')}</span>}
+          <h2 class="h3 fas-text">{t('Fascist {n} of {max}', { n: fascist, max: 6 })}</h2>
+          {fascist < 6 && <span class="m small-text">{t('Next: {what}', { what: slotLabel(fascist) })}</span>}
         </div>
         <ol class="track six">
           {Array.from({ length: 6 }, (_, i) => {
             if (i < fascist) {
               return (
                 <li class="slot F" key={i}>
-                  <Icon name="fas" size={42} label="Passed" />
+                  <Icon name="fas" size={42} label={t('Passed')} />
                 </li>
               );
             }
@@ -290,14 +394,14 @@ function Tracks({ game }: { game: GameView }) {
       </section>
       <div class="row spread counts">
         <div class="row failed">
-          <span>Failed votes</span>
+          <span>{t('Failed votes')}</span>
           {[0, 1, 2].map((i) => (
             <span key={i} class={`dot${i < tracker ? ' on' : ''}`} aria-hidden="true" />
           ))}
-          <span>{tracker} of 3</span>
+          <span>{t('{n} of {max}', { n: tracker, max: 3 })}</span>
         </div>
         <span class="m">
-          Deck {drawCount}, discard {discardCount}
+          {t('Deck {deck}, discard {discard}', { deck: drawCount, discard: discardCount })}
         </span>
       </div>
     </div>
@@ -305,12 +409,12 @@ function Tracks({ game }: { game: GameView }) {
 }
 
 function seatTag(game: GameView, p: PlayerView, away: boolean): string {
-  if (!p.alive) return 'Out';
-  const job = p.isPresident ? 'President' : p.isChancellor ? 'Chancellor' : '';
-  if (away) return job ? `${job}, away` : 'Away';
+  if (!p.alive) return t('Out');
+  const job = p.isPresident ? t('President') : p.isChancellor ? t('Chancellor') : '';
+  if (away) return job ? t('{job}, away', { job }) : t('Away');
   if (job) return job;
-  if (game.phase === 'nomination' && p.termLimited) return 'Just served';
-  if (p.confirmedNotHitler) return 'Not Hitler';
+  if (game.phase === 'nomination' && p.termLimited) return t('Just served');
+  if (p.confirmedNotHitler) return t('Not Hitler');
   return '';
 }
 
@@ -322,10 +426,10 @@ function Board({ room, game, act, out }: ScreenProps & { out: boolean }) {
   const prompt = promptFor(game);
   const pickedName = picked ? nameOf(game, picked) : '';
   const verb = {
-    nominate: 'Nominate',
-    investigate: 'Investigate',
-    specialElection: 'Choose',
-    execute: 'Execute',
+    nominate: 'Nominate {name}',
+    investigate: 'Investigate {name}',
+    specialElection: 'Choose {name}',
+    execute: 'Execute {name}',
   };
   const news = game.log.findLast((e) => !e.private && !isMoment(e) && e.type !== 'nominated');
   const lastVote = game.log.findLast((e) => e.type === 'voteResult');
@@ -334,7 +438,7 @@ function Board({ room, game, act, out }: ScreenProps & { out: boolean }) {
     <>
       <main class="pg board">
         <Tracks game={game} />
-        <section aria-label="Players">
+        <section aria-label={t('Players')}>
           <div class="seats">
             {game.players.map((p) => {
               const can = targets?.targetIds.includes(p.id) ?? false;
@@ -350,7 +454,7 @@ function Board({ room, game, act, out }: ScreenProps & { out: boolean }) {
                   onClick={() => setPicked(p.id)}
                 >
                   <Face face={faceOf(room, p.id)} size={48} />
-                  <span class="seat-name">{p.id === game.viewerId ? 'You' : p.name}</span>
+                  <span class="seat-name">{p.id === game.viewerId ? t('You') : p.name}</span>
                   <small>{seatTag(game, p, away)}</small>
                 </button>
               );
@@ -358,14 +462,15 @@ function Board({ room, game, act, out }: ScreenProps & { out: boolean }) {
           </div>
         </section>
       </main>
-      <div class="dock" aria-live="polite">
+      <div class={`dock${prompt.mine ? ' mine' : ''}`} aria-live="polite">
         <div>
           <div class="dock-text">
             {freshNews && <p class="m small-text news">{freshNews}</p>}
+            {prompt.mine && <p class="your-turn">{t('Your turn')}</p>}
             <h1 class="h2">{prompt.title}</h1>
             <p class="m">
               {out
-                ? 'You are out. Keep watching, but please don’t talk about the game or your role.'
+                ? t('You are out. Keep watching, but please don’t talk about the game or your role.')
                 : prompt.detail}
             </p>
           </div>
@@ -375,7 +480,7 @@ function Board({ room, game, act, out }: ScreenProps & { out: boolean }) {
               disabled={!picked}
               onClick={() => picked && act({ type: targets.type, targetId: picked })}
             >
-              {verb[targets.type]} {pickedName}
+              {picked ? t(verb[targets.type], { name: pickedName }) : t('Tap a player')}
             </button>
           )}
         </div>
@@ -388,18 +493,18 @@ function Vote({ room, game, act }: ScreenProps) {
   const alive = game.players.filter((p) => p.alive);
   const voted = alive.filter((p) => p.hasVoted).length;
   const leaders = [
-    { id: game.presidentId, job: 'President' },
-    { id: game.chancellorId!, job: 'Chancellor' },
+    { id: game.presidentId, job: t('President') },
+    { id: game.chancellorId!, job: t('Chancellor') },
   ];
   const next =
     game.board.fascist >= 3
-      ? 'Careful: if the Chancellor is Hitler, the Fascists win now.'
+      ? t('Careful: if the Chancellor is Hitler, the Fascists win now.')
       : game.board.tracker === 2
-        ? 'Two votes have failed. If this one fails too, the top policy passes by itself.'
-        : 'If it fails, the next player becomes President.';
+        ? t('Two votes have failed. If this one fails too, the top policy passes by itself.')
+        : t('If it fails, the next player becomes President.');
   return (
     <main class="pg in">
-      <h1>Vote on this government</h1>
+      <h1>{t('Vote on this government')}</h1>
       <div class="government">
         {leaders.map(({ id, job }) => (
           <div key={job}>
@@ -410,12 +515,12 @@ function Vote({ room, game, act }: ScreenProps) {
         ))}
       </div>
       <p>{next}</p>
-      <ul class="voters" aria-label="Who has voted">
+      <ul class="voters" aria-label={t('Who has voted')}>
         {alive.map((p) => (
           <li key={p.id} class={p.hasVoted ? '' : 'm'}>
             <Face face={faceOf(room, p.id)} size={38} />
             <span class="seat-name">{nameOf(game, p.id)}</span>
-            <b>{p.hasVoted ? 'Voted' : memberOf(room, p.id)?.connected === false ? 'Away' : '…'}</b>
+            <b>{p.hasVoted ? t('Voted') : memberOf(room, p.id)?.connected === false ? t('Away') : '…'}</b>
           </li>
         ))}
       </ul>
@@ -426,20 +531,22 @@ function Vote({ room, game, act }: ScreenProps) {
             aria-pressed={game.myVote === true}
             onClick={() => act({ type: 'vote', ja: true })}
           >
-            Yes
+            {t('Yes')}
           </button>
           <button
             class={`b nope${game.myVote === false ? ' chosen' : ''}`}
             aria-pressed={game.myVote === false}
             onClick={() => act({ type: 'vote', ja: false })}
           >
-            No
+            {t('No')}
           </button>
         </div>
         <p class="m centered-text" aria-live="polite">
           {game.myVote === null
-            ? `${voted} of ${alive.length} have voted. Votes are shown together.`
-            : `You voted ${game.myVote ? 'yes' : 'no'}. You can change it until everyone has voted.`}
+            ? t('{n} of {max} have voted. Votes are shown together.', { n: voted, max: alive.length })
+            : game.myVote
+              ? t('You voted yes. You can change it until everyone has voted.')
+              : t('You voted no. You can change it until everyone has voted.')}
         </p>
       </div>
     </main>
@@ -453,33 +560,32 @@ function VoteResult(
   const yes = event.votes.filter((v) => v.ja).length;
   const no = event.votes.length - yes;
   const name = (id: string) => nameOf(game, id);
-  const be = (id: string) => (id === game.viewerId ? 'are' : 'is');
   const cleared = game.log.some((e) => e.type === 'notHitler' && e.seq === event.seq + 1);
-  const president = name(event.presidentId);
-  const chancellor = event.chancellorId === game.viewerId ? 'you' : name(event.chancellorId);
+  const values = { president: name(event.presidentId), chancellor: name(event.chancellorId) };
   return (
     <main class="pg in">
       <h1>
-        {event.passed ? 'Elected' : 'Rejected'}, {yes} to {no}
+        {event.passed
+          ? t('Elected, {yes} to {no}', { yes, no })
+          : t('Rejected, {yes} to {no}', { yes, no })}
       </h1>
       <p>
-        {event.passed
-          ? `${president} ${be(event.presidentId)} President and ${chancellor} ${be(event.chancellorId)} Chancellor.`
-          : `${president} and ${chancellor} did not get enough votes. A tie also fails.`}
-        {cleared && ` ${name(event.chancellorId)} ${be(event.chancellorId)} not Hitler.`}
+        {t('President: {president}. Chancellor: {chancellor}.', values)}
+        {!event.passed && ` ${t('They did not get enough votes. A tie also fails.')}`}
+        {cleared && ` ${t('The Chancellor is not Hitler.')}`}
       </p>
       <ul class="seats">
         {event.votes.map((v) => (
           <li key={v.playerId} class="seat can">
             <Face face={faceOf(room, v.playerId)} size={44} />
             <span class="seat-name">{name(v.playerId)}</span>
-            <span class={`d ballot ${v.ja ? 'yes' : 'nope'}`}>{v.ja ? 'Yes' : 'No'}</span>
+            <span class={`d ballot ${v.ja ? 'yes' : 'nope'}`}>{v.ja ? t('Yes') : t('No')}</span>
           </li>
         ))}
       </ul>
       <div class="end">
         <button class="b" onClick={props.onDone}>
-          Continue
+          {t('Continue')}
         </button>
       </div>
     </main>
@@ -500,7 +606,7 @@ function BigMoment(props: {
       <p>{props.text}</p>
       <div class="end">
         <button class={props.party ? 'b dark' : 'b'} onClick={props.onDone}>
-          Continue
+          {t('Continue')}
         </button>
       </div>
     </main>
@@ -515,31 +621,33 @@ function PolicyPassed(
   const count = game.log.filter(
     (e) => e.type === 'policyEnacted' && e.policy === event.policy && e.seq <= event.seq,
   ).length;
-  const party = PARTY_NAME[event.policy];
   const power = event.policy === 'fascist' && count < 6 ? game.board.powers[count - 1] : null;
   const isPresident = event.presidentId === game.viewerId;
   const lines: string[] = [];
   if (event.chaos) {
-    lines.push('Three governments failed, so the top policy passed by itself. No power is used.');
+    lines.push(t('Three governments failed, so the top policy passed by itself. No power is used.'));
   } else if (power) {
     lines.push(
       isPresident
-        ? `As President, you unlock a power: ${POWER_NAME[power].toLowerCase()}.`
-        : `${nameOf(game, event.presidentId)} unlocks a power: ${POWER_NAME[power].toLowerCase()}.`,
+        ? t('As President, you unlock a power: {power}.', { power: powerName(power) })
+        : t('{name} unlocks a power: {power}.', {
+            name: nameOf(game, event.presidentId),
+            power: powerName(power),
+          }),
     );
   } else {
-    lines.push(`That makes ${count} of ${event.policy === 'liberal' ? 5 : 6}.`);
+    lines.push(t('That makes {n} of {max}.', { n: count, max: event.policy === 'liberal' ? 5 : 6 }));
   }
   if (event.policy === 'fascist' && count === 3) {
-    lines.push('From now on, electing Hitler as Chancellor wins the game for the Fascists.');
+    lines.push(t('From now on, electing Hitler as Chancellor wins the game for the Fascists.'));
   }
   if (event.policy === 'fascist' && count === 5) {
-    lines.push('Chancellors can now ask for a veto.');
+    lines.push(t('Chancellors can now ask for a veto.'));
   }
   return (
     <BigMoment
       party={event.policy}
-      title={`A ${party} policy passed`}
+      title={passedTitle(event.policy)}
       art={<Icon name={partyIcon(event.policy)} />}
       text={lines.join(' ')}
       onDone={props.onDone}
@@ -556,14 +664,16 @@ function Executed(
   return (
     <BigMoment
       party={null}
-      title={you ? 'You have been executed' : `${nameOf(game, event.targetId)} is out`}
+      title={
+        you ? t('You have been executed') : t('{name} is out', { name: nameOf(game, event.targetId) })
+      }
       art={<Face face={faceOf(room, event.targetId)} />}
       text={
         next
-          ? 'They were Hitler.'
+          ? t('They were Hitler.')
           : you
-            ? 'You can keep watching. Please don’t talk about the game or reveal your role.'
-            : `${nameOf(game, event.presidentId)} executed them. They were not Hitler, and their role stays secret.`
+            ? t('You can keep watching. Please don’t talk about the game or reveal your role.')
+            : t('They were not Hitler, and their role stays secret.')
       }
       onDone={props.onDone}
     />
@@ -583,7 +693,7 @@ function CardRow(props: {
       {policies.map((policy, i) => {
         const card = (
           <span class={`card ${partyClass(policy)}`}>
-            <span class="card-title">{PARTY_NAME[policy]}</span>
+            <span class="card-title">{partyName(policy)}</span>
             <Icon name={partyIcon(policy)} />
             <span class="card-note">{props.notes?.[i] ?? (picked === i ? props.verb : '')}</span>
           </span>
@@ -594,7 +704,7 @@ function CardRow(props: {
             key={i}
             class={`pick${picked === i ? ' on' : picked !== null ? ' dim' : ''}`}
             aria-pressed={picked === i}
-            aria-label={`${props.verb} ${PARTY_NAME[policy]} policy`}
+            aria-label={`${props.verb}: ${partyName(policy)}`}
             onClick={() => onPick(i)}
           >
             {card}
@@ -611,17 +721,21 @@ function PolicyCards({ game, act, canVeto }: ScreenProps & { canVeto: boolean })
   if (game.phase === 'presidentLegislation') {
     return (
       <main class="pg in">
-        <h1>Discard one policy</h1>
-        <p>Tap the card to throw away. The other two go to {nameOf(game, game.chancellorId)}.</p>
-        <CardRow policies={cards} picked={picked} verb="Discard" onPick={setPicked} />
-        <p class="m centered-text">Nobody else sees what you drew.</p>
+        <h1>{t('Discard one policy')}</h1>
+        <p>
+          {t('Tap the card to throw away. The other two go to {name}.', {
+            name: nameOf(game, game.chancellorId),
+          })}
+        </p>
+        <CardRow policies={cards} picked={picked} verb={t('Discard')} onPick={setPicked} />
+        <p class="m centered-text">{t('Nobody else sees what you drew.')}</p>
         <div class="end">
           <button
             class="b"
             disabled={picked === null}
             onClick={() => picked !== null && act({ type: 'presidentDiscard', index: picked })}
           >
-            Discard and pass two
+            {t('Discard and pass two')}
           </button>
         </div>
       </main>
@@ -630,17 +744,21 @@ function PolicyCards({ game, act, canVeto }: ScreenProps & { canVeto: boolean })
   const refused = game.log.at(-1)?.type === 'vetoRefused';
   return (
     <main class="pg in">
-      <h1>{canVeto ? 'Enact one, or ask for a veto' : 'Enact one policy'}</h1>
+      <h1>{canVeto ? t('Enact one, or ask for a veto') : t('Enact one policy')}</h1>
       <p>
         {refused
-          ? `${nameOf(game, game.presidentId)} refused the veto, so you must enact one of these.`
-          : `${nameOf(game, game.presidentId)} passed you these two. The one you leave is discarded in secret.`}
+          ? t('{name} refused the veto, so you must enact one of these.', {
+              name: nameOf(game, game.presidentId),
+            })
+          : t('{name} passed you these two. The one you leave is discarded in secret.', {
+              name: nameOf(game, game.presidentId),
+            })}
       </p>
-      <CardRow policies={cards} picked={picked} verb="Enact" onPick={setPicked} />
+      <CardRow policies={cards} picked={picked} verb={t('Enact')} onPick={setPicked} />
       <p class="m centered-text">
         {canVeto
-          ? 'A veto rejects both, if the President agrees.'
-          : 'The table only sees the policy you enact.'}
+          ? t('A veto rejects both, if the President agrees.')
+          : t('The table only sees the policy you enact.')}
       </p>
       <div class="end">
         <button
@@ -649,11 +767,11 @@ function PolicyCards({ game, act, canVeto }: ScreenProps & { canVeto: boolean })
           // The rules ask for the card to discard, which is the one that was not picked.
           onClick={() => picked !== null && act({ type: 'chancellorDiscard', index: 1 - picked })}
         >
-          Enact this policy
+          {t('Enact this policy')}
         </button>
         {canVeto && (
           <button class="b q" onClick={() => act({ type: 'proposeVeto' })}>
-            Ask for a veto
+            {t('Ask for a veto')}
           </button>
         )}
       </div>
@@ -665,25 +783,24 @@ function VetoAnswer({ room, game, act }: ScreenProps) {
   const name = nameOf(game, game.chancellorId);
   return (
     <main class="pg in">
-      <h1>{name} wants to veto both policies</h1>
+      <h1>{t('{name} wants to veto both policies', { name })}</h1>
       <div class="government">
         <Face face={faceOf(room, game.chancellorId!)} size={110} />
       </div>
       <p>
-        If you agree, both policies are thrown away and it counts as one failed vote. If you refuse,{' '}
-        {name} must enact one.
+        {t('If you agree, both policies are thrown away and it counts as one failed vote. If you refuse, {name} must enact one.', { name })}
       </p>
       {game.board.tracker === 2 && (
         <p>
-          <b>Two votes have already failed, so agreeing means the top policy passes by itself.</b>
+          <b>{t('Two votes have already failed, so agreeing means the top policy passes by itself.')}</b>
         </p>
       )}
       <div class="end">
         <button class="b" onClick={() => act({ type: 'answerVeto', accept: true })}>
-          Agree to the veto
+          {t('Agree to the veto')}
         </button>
         <button class="b q" onClick={() => act({ type: 'answerVeto', accept: false })}>
-          Refuse
+          {t('Refuse')}
         </button>
       </div>
     </main>
@@ -693,12 +810,12 @@ function VetoAnswer({ room, game, act }: ScreenProps) {
 function Peek({ game, act }: ScreenProps) {
   return (
     <main class="pg in">
-      <h1>The next three policies</h1>
-      <p>Only you can see these. They stay on the deck in this order.</p>
-      <CardRow policies={game.myPolicies ?? []} notes={['Next', 'Second', 'Third']} />
+      <h1>{t('The next three policies')}</h1>
+      <p>{t('Only you can see these. They stay on the deck in this order.')}</p>
+      <CardRow policies={game.myPolicies ?? []} notes={[t('Next'), t('Second'), t('Third')]} />
       <div class="end">
         <button class="b" onClick={() => act({ type: 'acknowledge' })}>
-          Put them back
+          {t('Put them back')}
         </button>
       </div>
     </main>
@@ -710,28 +827,28 @@ function InvestigationResult({ game, act }: ScreenProps) {
   const { targetId, party } = game.myInvestigation!;
   return (
     <main class="pg in centered">
-      <h1>{nameOf(game, targetId)}’s party</h1>
-      <p>Only you can see this. You may tell the truth, lie or say nothing.</p>
+      <h1>{t('The party of {name}', { name: nameOf(game, targetId) })}</h1>
+      <p>{t('Only you can see this. You may tell the truth, lie or say nothing.')}</p>
       {shown ? (
         <div class={`card role-card small ${partyClass(party)}`}>
-          <span class="card-title">{PARTY_NAME[party]}</span>
+          <span class="card-title">{partyName(party)}</span>
           <Icon name={partyIcon(party)} />
-          <span class="card-note">Party membership</span>
+          <span class="card-note">{t('Party membership')}</span>
         </div>
       ) : (
         <div class="role-cover small">
           <Icon name="key" size={110} />
         </div>
       )}
-      <p class="m">This shows the party, not the role. Hitler also appears as Fascist.</p>
+      <p class="m">{t('This shows the party, not the role. Hitler also appears as Fascist.')}</p>
       <div class="end">
         {shown ? (
           <button class="b" onClick={() => act({ type: 'acknowledge' })}>
-            Hide it and continue
+            {t('Hide it and continue')}
           </button>
         ) : (
           <button class="b" onClick={() => setShown(true)}>
-            Show the party
+            {t('Show the party')}
           </button>
         )}
       </div>
@@ -740,11 +857,11 @@ function InvestigationResult({ game, act }: ScreenProps) {
 }
 
 function GameOver({ room, game, connection }: Props) {
-  const [history, setHistory] = useState(false);
+  const [sheet, setSheet] = useState<'history' | 'recap' | null>(null);
   const winner = game.winner!;
   const order = { hitler: 0, fascist: 1, liberal: 2 };
   const players = game.players.toSorted((a, b) => order[a.role!] - order[b.role!]);
-  const hitler = nameOf(game, players[0]!.id);
+  const hitler = players[0]!;
   const isHost = room.members.some((m) => m.id === room.you && m.isHost);
   const host = room.members.find((m) => m.isHost);
   const myParty = game.players.find((p) => p.id === game.viewerId)?.role;
@@ -753,44 +870,56 @@ function GameOver({ room, game, connection }: Props) {
     <main class="in over">
       <div class={`over-top ${partyClass(winner.team)}`}>
         <Icon name={partyIcon(winner.team)} size={132} />
-        <h1>{PARTY_NAME[winner.team]}s win</h1>
+        <h1>{winTitle(winner.team)}</h1>
         <p>
-          {WIN_REASON[winner.reason]} {hitler} {hitler === 'You' ? 'were' : 'was'} Hitler.
+          {winReason(winner.reason)}{' '}
+          {hitler.id === game.viewerId
+            ? t('You were Hitler.')
+            : t('{name} was Hitler.', { name: hitler.name })}
         </p>
-        {myParty && <p class="outcome">{won ? 'Your side won.' : 'Your side lost.'}</p>}
+        {myParty && <p class="outcome">{won ? t('Your side won.') : t('Your side lost.')}</p>}
       </div>
       <div class="pg">
-        <h2>Who was who</h2>
+        <h2>{t('Who was who')}</h2>
         <ul class="stack tight">
           {players.map((p) => (
             <li class="row seat-row slim" key={p.id}>
               <Face face={faceOf(room, p.id)} size={40} />
               <span class="grow">
-                {nameOf(game, p.id)}
-                {p.alive ? '' : ', executed'}
+                {p.alive
+                  ? nameOf(game, p.id)
+                  : t('{name}, executed', { name: nameOf(game, p.id) })}
               </span>
-              <span class={`tag ${partyClass(roleParty(p.role!))}`}>{ROLE_NAME[p.role!]}</span>
+              <span class={`tag ${partyClass(roleParty(p.role!))}`}>{roleName(p.role!)}</span>
             </li>
           ))}
         </ul>
+        <Awards room={room} game={game} />
+        <button class="b q" onClick={() => setSheet('recap')}>
+          {t('Share a recap card')}
+        </button>
+        <ChatButton big />
         <Scoreboard />
         <div class="end still">
           {isHost ? (
             <button class="b" onClick={() => connection.send({ type: 'backToLobby' })}>
-              Play again, same room
+              {t('Play again, same room')}
             </button>
           ) : (
-            <p class="strong centered-text">{host?.name ?? 'The host'} can start another game.</p>
+            <p class="strong centered-text">{t('{name} can start another game.', { name: host?.name ?? t('The host') })}</p>
           )}
-          <button class="b q" onClick={() => setHistory(true)}>
-            See every round
+          <button class="b q" onClick={() => setSheet('history')}>
+            {t('See every round')}
           </button>
           <button class="b q" onClick={() => connection.send({ type: 'leave' })}>
-            Leave room
+            {t('Leave room')}
           </button>
         </div>
       </div>
-      {history && <HistorySheet game={game} onClose={() => setHistory(false)} />}
+      {sheet === 'history' && <HistorySheet game={game} onClose={() => setSheet(null)} />}
+      {sheet === 'recap' && (
+        <RecapSheet room={room} game={game} onClose={() => setSheet(null)} />
+      )}
     </main>
   );
 }

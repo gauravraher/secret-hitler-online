@@ -1,9 +1,18 @@
 // Keeps one live connection to the server and takes the seat back after a drop.
+import { t } from './i18n.ts';
 import type { ClientMessage, Friend, OpenSeat, RoomState, ScoreRow, ServerMessage } from '../../src/protocol.ts';
 
 export interface SavedSeat {
   code: string;
   token: string;
+}
+
+export interface ChatLine {
+  id: number;
+  from: string;
+  name: string;
+  text?: string;
+  reaction?: number;
 }
 
 export interface ConnectionState {
@@ -12,13 +21,19 @@ export interface ConnectionState {
   /** Something to tell the player. The id changes each time, even for the same text. */
   notice: { id: number; text: string } | null;
   /** A started game whose absent players may include this person. */
-  openSeats: { code: string; seats: OpenSeat[]; asked: boolean } | null;
+  openSeats: { code: string; seats: OpenSeat[]; started: boolean; asked: boolean } | null;
   /** The private room's friends, once the passcode was right. */
   friends: Friend[] | null;
   /** The private room's scoreboard, best first. */
   scores: ScoreRow[] | null;
   /** This seat was opened in another tab or on another device. */
   movedAway: boolean;
+  /** What was said since this page opened, oldest first. */
+  chat: ChatLine[];
+  /** When the time for the current move runs out, on this device's clock. */
+  turnEndsAt: number | null;
+  /** The player asked for something that is waiting for the site to answer. */
+  isWaiting: boolean;
 }
 
 const SEAT_KEY = 'seat';
@@ -29,6 +44,7 @@ const MAX_SCORES_LENGTH = 110_000;
 const PING_MS = 20_000;
 const PONG_TIMEOUT_MS = 8_000;
 const MAX_RETRY_MS = 8_000;
+const MAX_CHAT_LINES = 100;
 
 /** Storage can be missing or refused, for example in private browsing. */
 export const store = {
@@ -56,7 +72,7 @@ function savedScores(): string[] {
 }
 
 export class GameConnection {
-  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, friends: null, scores: null, movedAway: false };
+  state: ConnectionState = { status: 'connecting', room: null, notice: null, openSeats: null, friends: null, scores: null, movedAway: false, chat: [], turnEndsAt: null, isWaiting: false };
   #seat: SavedSeat | null = store.get<SavedSeat>(SEAT_KEY);
   #socket: WebSocket | null = null;
   #queued: ClientMessage | null = null;
@@ -66,6 +82,7 @@ export class GameConnection {
   /** The newest copy of the scoreboard, then any that the server could not open. */
   #scoreCopies: string[] = [];
   #notices = 0;
+  #lines = 0;
   readonly #listener: (state: ConnectionState) => void;
   readonly #url: string;
 
@@ -94,12 +111,19 @@ export class GameConnection {
   send(message: ClientMessage): void {
     if (this.#socket?.readyState === WebSocket.OPEN) {
       this.#socket.send(JSON.stringify(message));
-    } else if (['create', 'join', 'enter'].includes(message.type)) {
+    } else if (['create', 'practice', 'join', 'enter'].includes(message.type)) {
       this.#queued = message;
+      this.#set({ isWaiting: true });
       this.#checkNow();
     } else {
-      this.#notify('You are offline. Reconnecting now.');
+      this.#notify(t('You are offline. Reconnecting now.'));
     }
+  }
+
+  /** Forget a request that is still waiting for a connection. */
+  cancelWaiting(): void {
+    this.#queued = null;
+    this.#set({ isWaiting: false });
   }
 
   closeOpenSeats(): void {
@@ -151,6 +175,8 @@ export class GameConnection {
     this.#socket = null;
     old?.close();
 
+    // The free host wakes a sleeping site for a page request. A socket alone may not be enough.
+    if (this.#retries > 0) fetch('/healthz', { cache: 'no-store' }).catch(() => {});
     const socket = new WebSocket(this.#url);
     this.#socket = socket;
     socket.onopen = () => {
@@ -158,7 +184,7 @@ export class GameConnection {
       if (this.#seat) socket.send(JSON.stringify({ type: 'resume', ...this.#seat, ...this.#backup() }));
       if (this.#queued && !this.#seat) socket.send(JSON.stringify(this.#queued));
       this.#queued = null;
-      this.#set({ status: 'online' });
+      this.#set({ status: 'online', isWaiting: false });
     };
     socket.onmessage = (event) => {
       if (this.#socket === socket) this.#receive(JSON.parse(event.data as string));
@@ -183,8 +209,14 @@ export class GameConnection {
         store.set(BACKUP_KEY, { token: this.#seat?.token, sealed: message.sealed });
         break;
       case 'notice':
-        this.#notify(message.message);
+        this.#notify(t(message.message, message.values));
         break;
+      case 'chat': {
+        const { from, name, text, reaction } = message;
+        const line = { id: ++this.#lines, from, name, text, reaction };
+        this.#set({ chat: [...this.state.chat, line].slice(-MAX_CHAT_LINES) });
+        break;
+      }
       case 'friends':
         this.#set({ friends: message.friends, notice: null });
         this.#scoreCopies = savedScores();
@@ -200,7 +232,7 @@ export class GameConnection {
         this.#set({ scores: message.rows });
         break;
       case 'openSeats':
-        this.#set({ openSeats: { code: message.code, seats: message.seats, asked: false } });
+        this.#set({ openSeats: { code: message.code, seats: message.seats, started: message.started, asked: false } });
         break;
       case 'seatAsked':
         if (this.state.openSeats) {
@@ -208,7 +240,11 @@ export class GameConnection {
         }
         break;
       case 'state':
-        this.#set({ room: message.room, openSeats: null });
+        this.#set({
+          room: message.room,
+          openSeats: null,
+          turnEndsAt: message.room.msLeft === null ? null : Date.now() + message.room.msLeft,
+        });
         break;
       case 'removed':
         if (message.reason === 'replaced') {
@@ -216,8 +252,9 @@ export class GameConnection {
           break;
         }
         this.#saveSeat(null);
-        this.#set({ room: null });
-        if (message.reason === 'kicked') this.#notify('The host removed you from the room.');
+        this.#set({ room: null, chat: [] });
+        if (message.reason === 'kicked') this.#notify(t('The host removed you from the room.'));
+        if (message.reason === 'closed') this.#notify(t('Everyone has left, so the room has closed.'));
         break;
       case 'error':
         if (message.code === 'sessionExpired') {
@@ -226,7 +263,7 @@ export class GameConnection {
         }
         if (message.code === 'seatRefused') this.#set({ openSeats: null });
         // The newer screen is already on its way, so there is nothing to explain.
-        if (message.code !== 'stale') this.#notify(message.message);
+        if (message.code !== 'stale') this.#notify(t(message.message, message.values));
         break;
       case 'pong':
         clearTimeout(this.#pongTimer);
